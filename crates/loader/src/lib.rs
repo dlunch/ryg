@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+use ryg_animation::Animation;
 use ryg_chart::{Chart, ChartInfo};
 use walkdir::WalkDir;
 
@@ -140,6 +141,14 @@ pub fn load(file_name: &str, data: &[u8], files: &HashMap<String, Arc<[u8]>>) ->
             ryg_o2jam::load(data, files.get(&name).ok_or(Error::MissingFile(name))?)?
         }
         Format::Vos => ryg_vos::load(data)?,
+    })
+}
+
+/// What to show while `load` works, for the sake of the chart with an index in what it returns. The other parameters are those of `load`.
+pub fn loading_scene(file_name: &str, data: &[u8], files: &HashMap<String, Arc<[u8]>>, index: usize) -> Result<Option<Animation>, Error> {
+    Ok(match Format::from_file_name(file_name)? {
+        Format::Dmtr => ryg_dmtr::loading_scene(file_name, data, files, index)?,
+        Format::Bms | Format::O2jam | Format::Vos => None,
     })
 }
 

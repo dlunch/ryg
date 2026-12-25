@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, bail};
 use clap::Parser;
 use futures_util::{StreamExt, TryStreamExt, stream};
-use ryg_app::{Library, ListedChart};
+use ryg_app::{Cover, Library, ListedChart};
 use ryg_chart::{Chart, ChartInfo};
 use ryg_loader::Picture;
 use tokio::{
@@ -145,8 +145,8 @@ fn scan(file: &Path) -> anyhow::Result<Vec<ChartInfo>> {
     Ok(ryg_loader::scan(&file_name, File::open(file)?, files.collect::<io::Result<_>>()?)?)
 }
 
-fn load_chart(file: &Path, index: usize, show_picture: &dyn Fn(Vec<u8>)) -> anyhow::Result<Chart> {
-    let charts = file_runtime()?.block_on(load_charts(file, show_picture))?;
+fn load_chart(file: &Path, index: usize, show: &dyn Fn(Cover)) -> anyhow::Result<Chart> {
+    let charts = file_runtime()?.block_on(load_charts(file, index, show))?;
 
     charts.into_iter().nth(index).context("the file has changed since it was scanned")
 }
@@ -160,13 +160,14 @@ fn split(file: &Path) -> anyhow::Result<(String, PathBuf)> {
     Ok((file_name, directory))
 }
 
-async fn load_charts(file: &Path, show_picture: &dyn Fn(Vec<u8>)) -> anyhow::Result<Vec<Chart>> {
+/// Shows the cover for the chart with an index.
+async fn load_charts(file: &Path, index: usize, show: &dyn Fn(Cover)) -> anyhow::Result<Vec<Chart>> {
     let data = read(file).await?;
     let (file_name, directory) = split(file)?;
     let find = |name: &str| find_file(&directory, name);
 
     match read_picture(&file_name, &data, find).await {
-        Ok(Some(picture)) => show_picture(picture),
+        Ok(Some(picture)) => show(Cover::Picture(picture)),
         Ok(None) => {}
         Err(error) => tracing::warn!("the picture of the song is left out: {error:#}"),
     }
@@ -174,6 +175,12 @@ async fn load_charts(file: &Path, show_picture: &dyn Fn(Vec<u8>)) -> anyhow::Res
     let needed = ryg_loader::files_to_load(&file_name, &data, find)?;
     let reads = stream::iter(needed).map(async |(name, path)| anyhow::Ok((name, read(&path).await?.into())));
     let files = reads.buffer_unordered(CONCURRENT_READS).try_collect().await?;
+
+    match ryg_loader::loading_scene(&file_name, &data, &files, index) {
+        Ok(Some(scene)) => show(Cover::Scene(scene)),
+        Ok(None) => {}
+        Err(error) => tracing::warn!("the loading scene is left out: {error}"),
+    }
 
     Ok(ryg_loader::load(&file_name, &data, &files)?)
 }

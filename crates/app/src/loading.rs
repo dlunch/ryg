@@ -1,7 +1,6 @@
 //! Loads the songs that are chosen, each on a thread of its own, and shows what is known of a song meanwhile.
 
 use std::{
-    io::Cursor,
     panic::{self, AssertUnwindSafe},
     path::Path,
     sync::{Arc, Mutex},
@@ -9,30 +8,44 @@ use std::{
 };
 
 use anyhow::anyhow;
-use bevy::{asset::RenderAssetUsages, prelude::*, sprite::Anchor, text::TextBounds};
-use image::{ImageReader, ImageResult, Limits};
+use bevy::{prelude::*, sprite::Anchor, text::TextBounds};
+use ryg_animation::Animation;
 use ryg_chart::{Chart, ChartInfo};
 use ryg_session::Settings;
 
-use crate::{Act, DETAIL_COLOR, Game, ListedChart, Options, Screen, Stage, WINDOW_SIZE, title_font};
+use crate::{
+    Act, DETAIL_COLOR, Game, ListedChart, Options, Screen, Stage, WINDOW_SIZE,
+    animation::{self, AnimationMaterial, DecodedAnimation, Playback},
+    title_font,
+};
 
 /// At the top of the window. Where the picture is does not depend on the texts below it, nor on whether there is one.
 const PICTURE_AREA: Vec2 = Vec2::new(WINDOW_SIZE.x, 450.0);
 const TEXT_AREA: Vec2 = Vec2::new(560.0, 180.0);
 const TEXT_TOP: f32 = WINDOW_SIZE.y / 2.0 - PICTURE_AREA.y - 24.0;
 const HINT_Y: f32 = 30.0 - WINDOW_SIZE.y / 2.0;
-/// In pixels. Textures may be this large wherever wgpu runs on a desktop.
-const MAX_PICTURE_SIZE: u32 = 8192;
 
-/// Loads the chart with an index from a file. If its song has a picture, passes the contents of the image file to the function
-/// before anything that takes long.
-pub type LoadChart = fn(&Path, usize, &dyn Fn(Vec<u8>)) -> anyhow::Result<Chart>;
+/// What a song has to be shown while it is loaded.
+pub enum Cover {
+    /// The contents of an image file.
+    Picture(Vec<u8>),
+    /// Names the song itself.
+    Scene(Animation),
+}
+
+/// Loads the chart with an index from a file. If its song has a cover, passes that to the function as early as possible.
+pub type LoadChart = fn(&Path, usize, &dyn Fn(Cover)) -> anyhow::Result<Chart>;
+
+enum DecodedCover {
+    Picture(Image),
+    Scene(DecodedAnimation),
+}
 
 /// A song that is being loaded.
 pub struct Loading {
     info: ChartInfo,
-    /// The contents of an image file, from when they have been read until they are drawn.
-    picture: Mutex<Option<Vec<u8>>>,
+    /// From when it has been read until it is on the screen.
+    cover: Mutex<Option<DecodedCover>>,
 }
 
 #[derive(Resource)]
@@ -49,7 +62,7 @@ impl Loader {
     pub fn play(&self, chart: &ListedChart, settings: Settings) {
         let loading = Arc::new(Loading {
             info: chart.info.clone(),
-            picture: Mutex::default(),
+            cover: Mutex::default(),
         });
         *self.stage.lock().expect("a panic ends the game") = Act::Loading(loading.clone());
 
@@ -61,8 +74,20 @@ impl Loader {
         };
         let stage = self.stage.clone();
         thread::spawn(move || {
-            let show_picture = |picture| *loading.picture.lock().expect("nothing panics with it") = Some(picture);
-            let load = || Ok(Game::new(load(&file, index, &show_picture)?, &options)?);
+            let show = |cover| {
+                let cover = match cover {
+                    Cover::Picture(data) => match animation::decode(&data, true) {
+                        Ok(image) => DecodedCover::Picture(image),
+                        Err(error) => {
+                            warn!("the picture of the song is left out: {error}");
+                            return;
+                        }
+                    },
+                    Cover::Scene(scene) => DecodedCover::Scene(DecodedAnimation::new(scene)),
+                };
+                *loading.cover.lock().expect("nothing panics with it") = Some(cover);
+            };
+            let load = || Ok(Game::new(load(&file, index, &show)?, &options)?);
             let game = panic::catch_unwind(AssertUnwindSafe(load)).unwrap_or_else(|_| Err(anyhow!("the song cannot be loaded")));
 
             put_on(&stage, &loading, game);
@@ -88,8 +113,12 @@ fn put_on(stage: &Stage, loading: &Arc<Loading>, game: anyhow::Result<Game>) {
 
 pub fn add_to(app: &mut App) {
     app.add_systems(OnEnter(Screen::Loading), spawn)
-        .add_systems(Update, show_picture.run_if(in_state(Screen::Loading)));
+        .add_systems(Update, (show_cover, advance_scene).run_if(in_state(Screen::Loading)));
 }
+
+/// The texts about the song.
+#[derive(Component)]
+struct Description;
 
 fn spawn(mut commands: Commands, song: Res<LoadingSong>) {
     let info = &song.0.info;
@@ -108,6 +137,7 @@ fn spawn(mut commands: Commands, song: Res<LoadingSong>) {
 
     commands
         .spawn((
+            Description,
             DespawnOnExit(Screen::Loading),
             Text2d::default(),
             TextLayout::justify(Justify::Center),
@@ -128,40 +158,45 @@ fn spawn(mut commands: Commands, song: Res<LoadingSong>) {
     ));
 }
 
-/// Draws the picture once it has been read.
-fn show_picture(mut commands: Commands, song: Res<LoadingSong>, mut images: ResMut<Assets<Image>>) {
-    let Some(data) = song.0.picture.lock().expect("nothing panics with it").take() else {
-        return;
-    };
-    let image = match decode(&data) {
-        Ok(image) => image,
-        Err(error) => {
-            warn!("the picture of the song is left out: {error}");
-            return;
+/// Shows the cover once it is there. A scene takes the place of the description.
+fn show_cover(
+    mut commands: Commands,
+    song: Res<LoadingSong>,
+    descriptions: Query<Entity, With<Description>>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<AnimationMaterial>>,
+) {
+    match song.0.cover.lock().expect("nothing panics with it").take() {
+        Some(DecodedCover::Picture(image)) => {
+            let size = image.size_f32();
+            commands.spawn((
+                DespawnOnExit(Screen::Loading),
+                Sprite {
+                    custom_size: Some(size * (PICTURE_AREA / size).min_element()),
+                    image: images.add(image),
+                    ..default()
+                },
+                Transform::from_xyz(0.0, (WINDOW_SIZE.y - PICTURE_AREA.y) / 2.0, 0.0),
+            ));
         }
-    };
-
-    let size = image.size_f32();
-    commands.spawn((
-        DespawnOnExit(Screen::Loading),
-        Sprite {
-            custom_size: Some(size * (PICTURE_AREA / size).min_element()),
-            image: images.add(image),
-            ..default()
-        },
-        Transform::from_xyz(0.0, (WINDOW_SIZE.y - PICTURE_AREA.y) / 2.0, 0.0),
-    ));
+        Some(DecodedCover::Scene(scene)) => {
+            for description in descriptions {
+                commands.entity(description).despawn();
+            }
+            commands.spawn((
+                DespawnOnExit(Screen::Loading),
+                scene.into_bundle(WINDOW_SIZE, &mut images, &mut meshes, &mut materials),
+            ));
+        }
+        None => {}
+    }
 }
 
-/// Detects the format from the contents, as the names of files are not reliable.
-fn decode(data: &[u8]) -> ImageResult<Image> {
-    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_PICTURE_SIZE);
-    limits.max_image_height = Some(MAX_PICTURE_SIZE);
-    reader.limits(limits);
-
-    Ok(Image::from_dynamic(reader.decode()?, true, RenderAssetUsages::RENDER_WORLD))
+fn advance_scene(time: Res<Time>, scene: Option<Single<&mut Playback>>) {
+    if let Some(mut scene) = scene {
+        scene.time += time.delta_secs_f64();
+    }
 }
 
 #[cfg(test)]
@@ -179,7 +214,7 @@ mod tests {
                 note_count: None,
                 bpm: 120.0,
             },
-            picture: Mutex::default(),
+            cover: Mutex::default(),
         })
     }
 

@@ -4814,6 +4814,7 @@ dependencies = [
  "anyhow",
  "bevy",
  "image",
+ "ryg-animation",
  "ryg-audio",
  "ryg-chart",
  "ryg-loader",
@@ -4893,6 +4894,7 @@ dependencies = [
 name = "ryg-loader"
 version = "0.1.0"
 dependencies = [
+ "ryg-animation",
  "ryg-bms",
  "ryg-chart",
  "ryg-dmtr",

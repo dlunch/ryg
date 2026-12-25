@@ -1,5 +1,7 @@
 //! The game window. The keyboard goes to the session on one path, and what the session tells about the song is drawn on another.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod animation;
 mod key_bindings;
 #[cfg(target_arch = "wasm32")]
 mod keyboard;
@@ -44,7 +46,7 @@ pub use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
-    loading::LoadChart,
+    loading::{Cover, LoadChart},
     song_list::Library,
     window::{run, run_list},
 };
@@ -172,6 +174,8 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
                 .chain()
                 .run_if(in_state(Screen::Playing)),
         );
+    #[cfg(not(target_arch = "wasm32"))]
+    animation::add_to(&mut app);
     // Queueing meshes after sprites may move a text behind its own shadow, https://github.com/bevyengine/bevy/issues/26706.
     // bevy 0.20.2 sets this order itself. The empty system stands between two systems of bevy to order them.
     app.sub_app_mut(RenderApp).add_systems(

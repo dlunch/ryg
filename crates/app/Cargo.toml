@@ -11,6 +11,7 @@ thiserror = { workspace = true }
 web-time = { workspace = true }
 winit = { workspace = true }
 
+ryg-animation = { workspace = true }
 ryg-audio = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-loader = { workspace = true }

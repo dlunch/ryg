@@ -8,6 +8,7 @@ license.workspace = true
 thiserror = { workspace = true }
 walkdir = { workspace = true }
 
+ryg-animation = { workspace = true }
 ryg-bms = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-dmtr = { workspace = true }
