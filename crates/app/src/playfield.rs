@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use bevy::{prelude::*, sprite::Anchor};
+use bevy::{
+    prelude::*,
+    sprite::{Anchor, Text2dShadow},
+};
 use ryg_chart::Beat;
 use ryg_player::{Judgment, NoteState};
 use ryg_session::Settings;
@@ -14,6 +17,8 @@ const LANES_TOP: f32 = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT;
 const LANES_BOTTOM: f32 = -WINDOW_SIZE.y / 2.0;
 /// Where notes are to be hit.
 const JUDGMENT_LINE: f32 = LANES_BOTTOM + 100.0;
+/// Middle of what is above the judgment line.
+const LANES_CENTER: f32 = (LANES_TOP + JUDGMENT_LINE) / 2.0;
 const MAX_LANE_WIDTH: f32 = 64.0;
 const LANE_GAP: f32 = 2.0;
 const NOTE_HEIGHT: f32 = 14.0;
@@ -168,21 +173,23 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         CountdownText,
         Text2d::default(),
         TextFont::from_font_size(120.0),
-        Transform::from_xyz(0.0, (LANES_TOP + JUDGMENT_LINE) / 2.0, TEXT_LAYER),
+        Transform::from_xyz(0.0, LANES_CENTER, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
         ComboText,
         Text2d::default(),
         TextFont::from_font_size(56.0),
-        Transform::from_xyz(0.0, 110.0, TEXT_LAYER),
+        Text2dShadow::default(),
+        Transform::from_xyz(0.0, LANES_CENTER, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
         JudgmentText,
         Text2d::default(),
         TextFont::from_font_size(32.0),
-        Transform::from_xyz(0.0, 50.0, TEXT_LAYER),
+        Text2dShadow::default(),
+        Transform::from_xyz(0.0, LANES_CENTER - 60.0, TEXT_LAYER),
     ));
 }
 
