@@ -1,0 +1,61 @@
+# ryg
+
+A falling-note rhythm game for the keyboard. It plays existing charts, as a desktop program or in a web browser.
+
+## Charts
+
+| Format | Chart file | Files needed next to it |
+| --- | --- | --- |
+| BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`) |
+| O2Jam | `.ojn` | The `.ojm` of the song |
+| VOS | `.vos` | None, but a SoundFont (`.sf2`) has to be given to play its MIDI sounds |
+| DJMax Trilogy | `.pak` | The patches of the song (`<song>_0001.pak`, ...) and `USB_16128_10.dat`, a dump of the game's USB key |
+
+A file can contain several charts, such as the difficulties of a song. No charts, sounds or SoundFont come with the game.
+
+## Desktop
+
+On Linux, building needs the development files of ALSA, Wayland and xkbcommon (`libasound2-dev libwayland-dev libxkbcommon-dev` on Ubuntu).
+
+```sh
+cargo run --release -p ryg-cli -- song.bms
+```
+
+This lists the charts in the file and plays the first one.
+
+| Option | |
+| --- | --- |
+| `--chart <index>` | Play another chart of the list |
+| `--autoplay` | Let the game play by itself |
+| `--speed <multiplier>` | Scroll speed, 1 by default |
+| `--volume <0 to 1>` | Master volume, 1 by default |
+| `--soundfont <file>` | SoundFont for `.vos` |
+
+## Web browser
+
+The web client is a static page. It needs [trunk](https://trunkrs.dev) and the `wasm32-unknown-unknown` target to build, and WebGL 2 to run.
+
+```sh
+cd crates/web
+trunk serve --release   # build and serve it on http://127.0.0.1:8080
+trunk build --release   # or write it to crates/web/dist, to be put on any web server
+```
+
+Pick the folder of a song, or its chart together with the files it needs; they are read from your disk and not uploaded. Chrome leaves symbolic
+links out of a picked folder.
+
+## Keys
+
+| Lanes | Keys |
+| --- | --- |
+| 4 | `D` `F` `J` `K` |
+| 5 | `D` `F` `Space` `J` `K` |
+| 6 | `S` `D` `F` `J` `K` `L` |
+| 7 | `S` `D` `F` `Space` `J` `K` `L` |
+| 8 | `A` `S` `D` `F` `Space` `J` `K` `L` |
+| 9 | `A` `S` `D` `F` `Space` `J` `K` `L` `;` |
+| 10 | `A` `S` `D` `F` `G` `H` `J` `K` `L` `;` |
+| 12 | `A` `Z` `S` `X` `D` `C` `,` `L` `.` `;` `/` `'` |
+| 16 | `A` `Z` `S` `X` `D` `C` `F` `V` `M` `K` `,` `L` `.` `;` `/` `'` |
+
+These are positions on a US keyboard, whatever layout is in use. `Esc` ends the song.
