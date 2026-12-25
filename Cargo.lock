@@ -3620,6 +3620,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercs2_bink"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf9229ca3661f2facf84021b7f5b07bea67c465c95f4e00cea4cc987246c0487"
+
+[[package]]
 name = "midly"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4816,6 +4822,7 @@ dependencies = [
  "filmcraft-mpeg2v",
  "glam",
  "image",
+ "mercs2_bink",
  "ryg-vfs",
  "thiserror 2.0.24",
  "tracing",

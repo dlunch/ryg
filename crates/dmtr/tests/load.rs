@@ -1,5 +1,9 @@
+mod clips;
+
 use std::sync::Arc;
 
+use clips::{VALUES, clip};
+use glam::Vec2;
 use ryg_chart::{Beat, BgmAction, Chart, Sound, VoiceId};
 use ryg_dmtr::{Error, load, pattern_files, scan};
 use ryg_vfs::Vfs;
@@ -237,6 +241,32 @@ fn loads_the_background_of_the_song() {
 
     assert_eq!(has_background(&timeline), [true, true]);
     assert_eq!(has_background(&timeline[..87]), [false, false]);
+}
+
+#[test]
+fn plays_the_movie_from_the_first_note_of_the_music_on() {
+    let pattern = pattern(&[(3, note(0, 2, 127, 64, 6)), (22, note(192, 1, 127, 64, 6)), (4, note(96, 1, 127, 64, 6))]);
+    // Two seconds long.
+    let clip = clip(&["", "#MOVIE#"], &[(&[], &[]), (&[("white.jpg", [-1; 4], 0)], &[VALUES])]);
+    // Three seconds long, and as wide as high.
+    let movie = include_bytes!("../../animation/tests/videos/bink.bik");
+    let files = [
+        ("Song\\test\\SND\\test_org_hd_8key.pt", &pattern[..]),
+        ("Song\\test\\SND\\kick.ogg", KICK),
+        ("Song\\test\\SND\\snare.ogg", SNARE),
+        ("Song\\test\\BGA\\test_ORG.vci", &clip),
+        ("Song\\test\\BGA\\test_org.bik", movie),
+    ];
+
+    let background = load_files(&files).unwrap()[0].background.clone().unwrap();
+    assert_eq!([0.9, 1.1, 3.9, 4.1].map(|time| background.quads_at(time).len()), [0, 1, 1, 0]);
+
+    // The square on the stage of 4:3 is for a movie of 4:3.
+    let corners = background.quads_at(1.1)[0].corners;
+    let size = corners[1].position - corners[3].position;
+    assert!((size.abs() - Vec2::new(100.0, 100.0 * 4.0 / 3.0)).length() < 0.01, "{size}");
+
+    assert!(load_files(&files[..4]).unwrap()[0].background.is_none());
 }
 
 #[test]

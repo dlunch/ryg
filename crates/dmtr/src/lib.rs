@@ -2,13 +2,18 @@
 
 mod chart;
 mod clip;
+mod movie;
 mod pattern;
 mod timeline;
 
 use encoding_rs::EUC_KR;
+use glam::Vec2;
 use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
 pub use self::chart::{is_pattern_file, load, loading_scene, pattern_files, scan};
+
+/// Size of what an animation shows.
+const STAGE: Vec2 = Vec2::new(800.0, 600.0);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

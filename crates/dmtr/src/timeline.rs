@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use glam::Vec2;
 use ryg_animation::{Animation, ClipId, Cue, Images, Play, Repeat};
 use ryg_vfs::{FilePath, Vfs};
 use tracing::warn;
@@ -11,9 +10,8 @@ use zerocopy::{
     little_endian::{I32, U32},
 };
 
-use crate::{Error, clip, name, take};
+use crate::{Error, STAGE, clip, name, take};
 
-const STAGE: Vec2 = Vec2::new(800.0, 600.0);
 const CHANNEL_COUNT: usize = 10;
 /// Unit of the positions in the timeline, whatever the frame rate of the clips.
 const TICKS_PER_SECOND: f64 = 60.0;
@@ -64,7 +62,7 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Option<Animation>, Error> {
     let mut images = Images::default();
     let mut find_clip = |path: FilePath| {
         *clip_ids.entry(path).or_insert_with_key(|path| {
-            let clip = clip::load(files, path, &mut images);
+            let clip = clip::load(files, path, &mut images, None);
             clips.push(clip.inspect_err(|error| warn!("{path} is left out: {error}")).ok()?);
             Some(ClipId(clips.len() - 1))
         })

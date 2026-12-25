@@ -64,7 +64,7 @@ pub fn load(files: &Vfs, path: &FilePath, source: &Source, timing: &Timing) -> O
         source.objects(channel).into_iter().map(cue).collect()
     };
 
-    let mut channels = [cues(channel::BASE), cues(channel::LAYER)];
+    let channels = vec![cues(channel::BASE), cues(channel::LAYER)];
     if channels.iter().flatten().all(|cue| cue.play.is_none()) {
         return None;
     }
@@ -77,9 +77,6 @@ pub fn load(files: &Vfs, path: &FilePath, source: &Source, timing: &Timing) -> O
                 play: Some(play(default)),
             },
         );
-    }
-    for channel in &mut channels {
-        end_videos(channel, &images.images);
     }
 
     let canvases = iter::zip(&images.images, &images.sizes).map(|(image, &size)| match image {
@@ -102,23 +99,9 @@ pub fn load(files: &Vfs, path: &FilePath, source: &Source, timing: &Timing) -> O
 
     Some(Animation {
         stage,
-        channels: channels.into(),
+        channels,
         cutaway,
         clips: clips.collect(),
         images: images.images,
     })
-}
-
-/// Clears the channel at the end of each video, unless something else is shown before.
-fn end_videos(channel: &mut Vec<Cue>, images: &[ImageData]) {
-    for index in (0..channel.len()).rev() {
-        let Some(play) = channel[index].play else { continue };
-        let ImageData::Video { video, start } = &images[play.clip.0] else {
-            continue;
-        };
-        let end = start + video.duration();
-        if channel.get(index + 1).is_none_or(|next| end < next.time) {
-            channel.insert(index + 1, Cue { time: end, play: None });
-        }
-    }
 }

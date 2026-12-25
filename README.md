@@ -74,8 +74,8 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` leaves th
 | `Esc` | Quit the desktop program |
 
 While a song is loaded, its picture is shown if it has one, and `Esc` leaves it. The loading scene of a DJMax Trilogy song is shown in the desktop
-program only. The background animation of a BMS or DJMax Trilogy song runs beside the lanes, unless it is a video of another format than above.
-If a BMS chart has a picture for it, that takes its place for a moment when a note is missed or hit badly.
+program only. The background animation of a BMS or DJMax Trilogy song runs beside the lanes. A video of a BMS chart in another format than above is left
+out. If a BMS chart has a picture for it, that takes its place for a moment when a note is missed or hit badly.
 
 | During a song | |
 | --- | --- |

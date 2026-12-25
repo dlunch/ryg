@@ -28,6 +28,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg",
 js-sys = "0.3"
 libc = "0.2"
 lzokay-native = { version = "0.2", default-features = false, features = ["decompress"] }
+mercs2_bink = "=0.1.2"
 midly = { version = "0.5", default-features = false, features = ["alloc"] }
 rand_mt = { version = "6", default-features = false }
 rubato = "5.1"

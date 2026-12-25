@@ -19,7 +19,7 @@ pub struct Images {
     /// By path and transparency. `None` for those that cannot be used.
     ids: BTreeMap<(FilePath, bool), Option<ImageId>>,
     /// `None` for those that cannot be used.
-    videos: BTreeMap<FilePath, Option<Arc<Video>>>,
+    videos: BTreeMap<FilePath, Option<Video>>,
 }
 
 impl Images {
@@ -45,7 +45,7 @@ impl Images {
 
     /// The video in the file at `path`, whose first picture is seen at the time `start`, or `None` if it cannot be used.
     pub fn add_video(&mut self, files: &Vfs, path: &FilePath, start: f64) -> Option<ImageId> {
-        let open = |path: &FilePath| Ok::<_, ReadError>(Arc::new(Video::open(&files.read(path)?)?));
+        let open = |path: &FilePath| Ok::<_, ReadError>(Video::open(files.read(path)?)?);
         let video = self
             .videos
             .entry(path.clone())

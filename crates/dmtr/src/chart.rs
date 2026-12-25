@@ -11,7 +11,7 @@ use ryg_vfs::{FilePath, Vfs};
 use tracing::warn;
 
 use crate::{
-    Error,
+    Error, movie,
     pattern::{Event, Pattern, Volume},
     timeline,
 };
@@ -25,6 +25,8 @@ const KEY_MODES: [&[usize]; 5] = [
     &[10, 3, 4, 5, 6, 7, 11],
     &[10, 3, 4, 5, 6, 7, 8, 11],
 ];
+/// The instrument that is the music of a song with a movie. The movie starts along with it.
+const BACKING_TRACK: u16 = 1;
 const DIFFICULTIES: [&str; 4] = ["NM", "HD", "MX", "SC"];
 
 /// The parts of a pattern file's name, `<song>_org_<difficulty>_<key mode>key.pt`. The game does not offer patterns with other names.
@@ -73,13 +75,27 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
     let name = PatternName::parse(path).ok_or(Error::NotPattern)?;
     let pattern = Pattern::parse(&files.read(path)?)?;
     let samples = read_sounds(files, path, &pattern)?;
-    let background_path = timeline_path(path, &format!("{}_org", name.song));
-    let background = timeline::load(files, &background_path)
-        .inspect_err(|error| warn!("{background_path} is left out: {error}"))
-        .ok()
-        .flatten();
+    let movie_start = pattern.first_note_of(BACKING_TRACK);
+    let chart = convert(&name, pattern, samples);
+    let background = load_background(files, path, &name, movie_start.map(|beat| chart.timing.time_at(beat)));
 
-    Ok(convert(&name, pattern, samples, background.map(Arc::new)))
+    Ok(Chart {
+        background: background
+            .inspect_err(|error| warn!("the background is left out: {error}"))
+            .ok()
+            .flatten()
+            .map(Arc::new),
+        ..chart
+    })
+}
+
+/// A movie, or else a timeline.
+fn load_background(files: &Vfs, pattern: &FilePath, name: &PatternName, movie_start: Option<f64>) -> Result<Option<Animation>, Error> {
+    let movie_clip = animation_path(pattern, &format!("{}_org.vci", name.song));
+    match movie_start {
+        Some(start) if files.contains(&movie_clip) => movie::load(files, &movie_clip, start),
+        _ => timeline::load(files, &animation_path(pattern, &format!("{}_org.vcq", name.song))),
+    }
 }
 
 /// Describes the chart that `load` returns, without the files the pattern refers to.
@@ -87,22 +103,23 @@ pub fn scan(files: &Vfs, path: &FilePath) -> Result<ChartInfo, Error> {
     let name = PatternName::parse(path).ok_or(Error::NotPattern)?;
     let pattern = Pattern::parse(&files.read(path)?)?;
 
-    Ok(convert(&name, pattern, HashMap::new(), None).info())
+    Ok(convert(&name, pattern, HashMap::new()).info())
 }
 
 /// The animation that the game shows, over and over, while it loads the pattern at `path`.
 pub fn loading_scene(files: &Vfs, path: &FilePath) -> Result<Option<Animation>, Error> {
     let name = PatternName::parse(path).ok_or(Error::NotPattern)?;
 
-    timeline::load(files, &timeline_path(path, &format!("{}_loading", DIFFICULTIES[name.difficulty])))
+    timeline::load(files, &animation_path(path, &format!("{}_loading.vcq", DIFFICULTIES[name.difficulty])))
 }
 
-/// Timelines are in the directory `BGA` next to the one of the patterns and the sounds.
-fn timeline_path(pattern: &FilePath, name: &str) -> FilePath {
-    pattern.directory().sibling(&format!("BGA/{name}.vcq"))
+/// Animations are in the directory `BGA` next to the one of the patterns and the sounds.
+fn animation_path(pattern: &FilePath, file_name: &str) -> FilePath {
+    pattern.directory().sibling(&format!("BGA/{file_name}"))
 }
 
-fn convert(name: &PatternName, pattern: Pattern, samples: HashMap<SampleId, Arc<[u8]>>, background: Option<Arc<Animation>>) -> Chart {
+/// The chart without its background.
+fn convert(name: &PatternName, pattern: Pattern, samples: HashMap<SampleId, Arc<[u8]>>) -> Chart {
     let lanes = KEY_MODES[name.key_mode];
     let Arrangement { notes, bgm, timing } = arrange(&pattern, lanes, &samples);
 
@@ -117,7 +134,7 @@ fn convert(name: &PatternName, pattern: Pattern, samples: HashMap<SampleId, Arc<
         bgm,
         bar_lines: pattern.bar_lines,
         samples,
-        background,
+        background: None,
     }
 }
 

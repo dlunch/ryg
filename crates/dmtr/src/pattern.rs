@@ -192,6 +192,16 @@ pub struct Pattern {
 }
 
 impl Pattern {
+    pub fn first_note_of(&self, instrument: u16) -> Option<Beat> {
+        let notes = self
+            .tracks
+            .iter()
+            .flatten()
+            .filter(|(_, event)| matches!(event, Event::Note(note) if note.instrument == instrument));
+
+        notes.map(|(beat, _)| *beat).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
     pub fn parse(file: &[u8]) -> Result<Self, Error> {
         let (header, body) = Header::ref_from_prefix(file).map_err(|_| Error::Truncated)?;
         if header.signature != *b"PTFF" {

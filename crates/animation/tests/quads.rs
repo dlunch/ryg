@@ -2,8 +2,8 @@ use std::iter;
 
 use glam::{Vec2, Vec4};
 use ryg_animation::{
-    Animation, Area, Blend, Clip, ClipId, Content, Cue, Cycle, Factor, Filter, Frame, ImageId, Key, Layer, Look, Picture, Play, Pose, Repeat,
-    Sequence,
+    Animation, Area, Blend, Clip, ClipId, Content, Cue, Cycle, Factor, Filter, Frame, ImageData, ImageFile, ImageId, Key, Layer, Look, Picture, Play,
+    Pose, Repeat, Sequence,
 };
 
 const FRAME_RATE: u32 = 10;
@@ -41,12 +41,20 @@ fn clip(frame_count: u32, layers: Vec<Layer>) -> Clip {
 }
 
 fn animation(channels: Vec<Vec<Cue>>, clips: Vec<Clip>) -> Animation {
+    // Only their number matters here.
+    let image = || {
+        ImageData::Still(ImageFile {
+            contents: [].into(),
+            is_black_transparent: false,
+        })
+    };
+
     Animation {
         stage: Vec2::new(800.0, 600.0),
         channels,
         cutaway: Vec::new(),
         clips,
-        images: Vec::new(),
+        images: iter::repeat_with(image).take(4).collect(),
     }
 }
 

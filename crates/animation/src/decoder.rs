@@ -54,7 +54,7 @@ impl Decoder {
             if let ImageData::Video { video, start } = &self.animation.images[id.0]
                 && self.kept.insert(*id)
             {
-                self.players.insert(*id, (VideoPlayer::new(video.clone()), *start));
+                self.players.insert(*id, (VideoPlayer::new(video), *start));
             }
         }
         for (id, (player, start)) in &mut self.players {

@@ -2,7 +2,6 @@
 
 mod decoder;
 mod images;
-mod program_stream;
 mod video;
 
 use std::{array, sync::Arc};
@@ -28,9 +27,9 @@ pub struct Animation {
 
 pub enum ImageData {
     Still(ImageFile),
-    /// An image that changes, independently of the clips that show it.
+    /// An image that changes, independently of the clips that show it. It is not seen before the start and after the end.
     Video {
-        video: Arc<Video>,
+        video: Video,
         /// When the first picture is seen, in seconds.
         start: f64,
     },
@@ -255,7 +254,19 @@ impl Animation {
             return Vec::new();
         };
 
-        clip.layers.iter().filter_map(|layer| layer.quad_at(frame, self.stage)).collect()
+        let quads = clip.layers.iter().filter_map(|layer| layer.quad_at(frame, self.stage));
+        quads
+            .filter(|quad| quad.image.is_none_or(|image| self.images[image.0].is_seen_at(time)))
+            .collect()
+    }
+}
+
+impl ImageData {
+    fn is_seen_at(&self, time: f64) -> bool {
+        match self {
+            Self::Still(_) => true,
+            Self::Video { video, start } => (0.0..video.duration()).contains(&(time - start)),
+        }
     }
 }
 

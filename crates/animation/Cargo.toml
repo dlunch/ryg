@@ -8,6 +8,7 @@ license.workspace = true
 filmcraft-mpeg2v = { workspace = true }
 glam = { workspace = true }
 image = { workspace = true }
+mercs2_bink = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

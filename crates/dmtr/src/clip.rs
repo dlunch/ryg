@@ -1,16 +1,16 @@
-//! The `.vce` file: layers of pictures, each with the keys that move it. Everything after the header is masked.
+//! The `.vce` file, and `.vci` for one with a movie: layers of pictures, each with the keys that move it. Everything after the header is masked.
 
 use std::{array, iter};
 
-use glam::{Vec2, Vec4};
-use ryg_animation::{Angle, Area, Blend, Clip, Content, Cycle, Factor, Filter, Frame, Images, Key, Layer, Look, Picture, Pose, Sequence};
+use glam::{UVec2, Vec2, Vec4};
+use ryg_animation::{Angle, Area, Blend, Clip, Content, Cycle, Factor, Filter, Frame, ImageId, Images, Key, Layer, Look, Picture, Pose, Sequence};
 use ryg_vfs::{FilePath, Vfs};
 use zerocopy::{
     FromBytes, Immutable, KnownLayout, Unaligned,
     little_endian::{F32, I16, U16, U32},
 };
 
-use crate::{Error, name, take};
+use crate::{Error, STAGE, name, take};
 
 const VERSION: u32 = 0x201;
 /// Sum of the characters of `VCMF2.01`, the signature and the version.
@@ -35,7 +35,16 @@ struct ClipHeader {
 
 /// Kinds of clips whose layers have a header each, for the menus of the game.
 const KINDS_WITH_LAYER_HEADERS: [u32; 2] = [2, 3];
-type LayerHeader = [u8; 92];
+
+#[derive(FromBytes, KnownLayout, Immutable, Unaligned)]
+#[repr(C)]
+struct LayerHeader {
+    name: [u8; 64],
+    _for_menus: [u8; 28],
+}
+
+/// Name of a layer that shows a movie in place of its pictures.
+const MOVIE_LAYER: &str = "#MOVIE#";
 
 #[derive(FromBytes, KnownLayout, Immutable, Unaligned)]
 #[repr(C)]
@@ -76,8 +85,8 @@ struct RawKey {
 /// What a larger step stands for is not known. The game takes it as none.
 const MAX_STEP: f32 = 100_000.0;
 
-/// Reads the clip at `path`, and its pictures into `images`. A picture that cannot be used is left out.
-pub fn load(files: &Vfs, path: &FilePath, images: &mut Images) -> Result<Clip, Error> {
+/// Reads the clip at `path`, and its pictures into `images`. A picture that cannot be used is left out. The movie is one of the `images`.
+pub fn load(files: &Vfs, path: &FilePath, images: &mut Images, movie: Option<ImageId>) -> Result<Clip, Error> {
     let file = files.read(path)?;
     let (header, body) = Header::ref_from_prefix(&file).map_err(|_| Error::Truncated)?;
     if header.signature != *b"VCMF" {
@@ -93,14 +102,24 @@ pub fn load(files: &Vfs, path: &FilePath, images: &mut Images) -> Result<Clip, E
     let clip: &ClipHeader = take(&mut rest)?;
     let mut layers = Vec::new();
     for index in 0..clip.layer_count.get() {
-        if KINDS_WITH_LAYER_HEADERS.contains(&clip.kind.get()) {
-            take::<LayerHeader>(&mut rest)?;
-        }
+        let movie = if KINDS_WITH_LAYER_HEADERS.contains(&clip.kind.get()) {
+            let header: &LayerHeader = take(&mut rest)?;
+            movie.filter(|_| name(&header.name) == MOVIE_LAYER)
+        } else {
+            None
+        };
         let pictures: &[RawPicture] = take_counted(&mut rest)?;
-        let (keys, end) = parse_keys(take_counted(&mut rest)?)?;
+        let (mut keys, end) = parse_keys(take_counted(&mut rest)?)?;
+        if let Some(movie) = movie {
+            letterbox(&mut keys, images.sizes[movie.0]);
+        }
+        let mut load = |picture: &RawPicture| {
+            let image = movie.or_else(|| picture.load(files, path, images))?;
+            Some(picture.show(image, images.sizes[image.0]))
+        };
         let content = match index {
             0 => Content::Fill,
-            _ => Content::Pictures(pictures.iter().map(|picture| picture.load(files, path, images)).collect()),
+            _ => Content::Pictures(pictures.iter().map(&mut load).collect()),
         };
         layers.push(Layer { content, keys, end });
     }
@@ -149,13 +168,28 @@ fn parse_keys(keys: &[RawKey]) -> Result<(Vec<Key>, Option<Frame>), Error> {
     Ok((parsed, None))
 }
 
+/// Makes the quads, which are as large as the stage, less high for a movie to keep its aspect ratio.
+fn letterbox(keys: &mut [Key], movie_size: UVec2) {
+    let movie_size = movie_size.as_vec2();
+    let scale = Vec2::new(1.0, (movie_size.y / movie_size.x) / (STAGE.y / STAGE.x));
+    for look in keys.iter_mut().filter_map(|key| key.look.as_mut()) {
+        for pose in [&mut look.pose, &mut look.change] {
+            pose.corners = pose.corners.map(|corner| corner * scale);
+        }
+    }
+}
+
 impl RawPicture {
-    fn load(&self, files: &Vfs, clip: &FilePath, images: &mut Images) -> Option<Picture> {
+    fn load(&self, files: &Vfs, clip: &FilePath, images: &mut Images) -> Option<ImageId> {
         let file_name = name(&self.file_name);
         let path = clip.sibling(&file_name);
         let path = if file_name.contains('.') { path } else { path.with_extension("bmp") };
-        let image = images.add(files, &path, false)?;
-        let texture_size = images.sizes[image.0].map(u32::next_power_of_two).as_vec2();
+
+        images.add(files, &path, false)
+    }
+
+    fn show(&self, image: ImageId, size: UVec2) -> Picture {
+        let texture_size = size.map(u32::next_power_of_two).as_vec2();
         let [left, top, right, bottom] = match self.part.map(I16::get) {
             WHOLE_PICTURE => [0.0, 0.0, texture_size.x, texture_size.y],
             part => part.map(f32::from),
@@ -163,7 +197,7 @@ impl RawPicture {
         let is_smooth = self.is_smooth != 0;
         let half_texel = if is_smooth { Vec2::splat(0.5) } else { Vec2::ZERO };
 
-        Some(Picture {
+        Picture {
             image,
             // The game leaves out half a texel at the edges of the part and again at those of what is seen of it.
             part: Area {
@@ -172,7 +206,7 @@ impl RawPicture {
             },
             margin: half_texel / texture_size,
             filter: if is_smooth { Filter::Linear } else { Filter::Nearest },
-        })
+        }
     }
 }
 
