@@ -128,7 +128,8 @@ impl Audio {
                 }
                 // Measured here, as the clock of a browser advances in steps, just before it calls back.
                 let OutputStreamTimestamp { callback, playback } = info.timestamp();
-                let queued = playback.duration_since(callback).as_secs_f64();
+                // Negative while the output catches up after the callback was held up for longer than the queue lasts.
+                let queued = playback.duration_since(callback).as_secs_f64() - callback.duration_since(playback).as_secs_f64();
                 let position = mixer.frame() as f64 / f64::from(sample_rate) - queued;
                 let clock = clock.insert(Clock::follow(clock, position, Instant::now()));
                 mixer.render(out.as_chunks_mut().0);
