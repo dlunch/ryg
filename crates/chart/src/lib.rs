@@ -8,7 +8,6 @@ pub use midly::{
     MidiMessage,
     num::{u4, u7},
 };
-use serde::{Deserialize, Serialize};
 
 pub use self::timing::{Beat, Timing};
 
@@ -34,7 +33,6 @@ pub struct Chart {
 }
 
 /// What a song list shows of a chart.
-#[derive(Clone, Serialize, Deserialize)]
 pub struct ChartInfo {
     pub title: String,
     pub artist: String,

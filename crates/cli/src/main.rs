@@ -1,14 +1,9 @@
-mod scan_cache;
-
 use std::{
     fs::{self, File},
-    future, io, iter,
+    io,
     path::{Path, PathBuf},
     process::Termination,
-    sync::{
-        Arc,
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
     thread,
 };
 
@@ -16,13 +11,11 @@ use anyhow::{Context, bail};
 use clap::Parser;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use ryg_app::{Library, ListedChart};
-use ryg_chart::Chart;
+use ryg_chart::{Chart, ChartInfo};
 use tokio::{
     runtime::{self, Runtime},
     task::spawn_blocking,
 };
-
-use crate::scan_cache::{Scan, ScanCache, Stamp};
 
 /// How many files are read at the same time. On a network drive, more made no difference.
 const CONCURRENT_READS: usize = 8;
@@ -119,72 +112,36 @@ fn find_charts(paths: Vec<PathBuf>) -> io::Result<Receiver<ListedChart>> {
     let (sender, charts) = mpsc::channel();
     let runtime = file_runtime()?;
     thread::spawn(move || {
-        let cache = open_cache()
-            .inspect_err(|error| tracing::warn!("all files are scanned: {error:#}"))
-            .ok()
-            .map(Arc::new);
-
         let files = paths.iter().flat_map(|path| ryg_loader::find_chart_files(path));
         let scans = stream::iter(files).map(async |file| {
             let file = file?;
-            let scan = spawn_blocking({
-                let (file, cache) = (file.clone(), cache.clone());
-                move || scan(&file, cache.as_deref())
+            let infos = spawn_blocking({
+                let file = file.clone();
+                move || scan(&file)
             });
-            let scan = scan.await?.with_context(|| format!("{} is left out", file.display()))?;
-            anyhow::Ok((file, scan))
+            let infos = infos.await?.with_context(|| format!("{} is left out", file.display()))?;
+            anyhow::Ok((file, infos))
         });
-        let mut found = Vec::new();
-        runtime.block_on(scans.buffer_unordered(CONCURRENT_READS).for_each(|result| {
-            match result {
-                Ok((file, scan)) => {
-                    for (index, info) in scan.charts.iter().cloned().enumerate() {
-                        // Fails when the game has ended, and with it soon this thread.
-                        let _ = sender.send(ListedChart::new(file.clone(), index, info));
-                    }
-                    found.push((file, scan));
+        runtime.block_on(scans.buffer_unordered(CONCURRENT_READS).for_each(async |result| match result {
+            Ok((file, infos)) => {
+                for (index, info) in infos.into_iter().enumerate() {
+                    // Fails when the game has ended, and with it soon this thread.
+                    let _ = sender.send(ListedChart::new(file.clone(), index, info));
                 }
-                Err(error) => tracing::warn!("{error:#}"),
             }
-            future::ready(())
+            Err(error) => tracing::warn!("{error:#}"),
         }));
-        // Tells that there are no more.
-        drop(sender);
-
-        if let Some(cache) = cache
-            && let Err(error) = cache.save(&paths, &found)
-        {
-            tracing::warn!("the next start has to scan all files again: {error:#}");
-        }
     });
 
     Ok(charts)
 }
 
-fn open_cache() -> anyhow::Result<ScanCache> {
-    let directory = dirs::cache_dir().context("there is no directory for a cache")?;
-
-    Ok(ScanCache::load(directory.join("ryg/scans.ron"))?)
-}
-
-fn scan(file: &Path, cache: Option<&ScanCache>) -> anyhow::Result<Scan> {
+fn scan(file: &Path) -> anyhow::Result<Vec<ChartInfo>> {
     let (file_name, directory) = split(file)?;
-    let mut needed: Vec<_> = ryg_loader::files_to_scan(&file_name, |name| find_file(&directory, name))?
-        .into_iter()
-        .collect();
-    needed.sort();
-    let files = iter::once(file).chain(needed.iter().map(|(_, path)| path.as_path()));
-    let stamps = files.map(Stamp::of).collect::<io::Result<Vec<_>>>()?;
-    if let Some(charts) = cache.and_then(|cache| cache.find(file, &stamps)) {
-        return Ok(Scan {
-            stamps,
-            charts: charts.to_vec(),
-        });
-    }
+    let needed = ryg_loader::files_to_scan(&file_name, |name| find_file(&directory, name))?;
     let files = needed.into_iter().map(|(name, path)| Ok((name, File::open(path)?)));
-    let charts = ryg_loader::scan(&file_name, File::open(file)?, files.collect::<io::Result<_>>()?)?;
 
-    Ok(Scan { stamps, charts })
+    Ok(ryg_loader::scan(&file_name, File::open(file)?, files.collect::<io::Result<_>>()?)?)
 }
 
 fn load_chart(file: &Path, index: usize) -> anyhow::Result<Chart> {
