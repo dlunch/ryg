@@ -4791,6 +4791,7 @@ dependencies = [
  "ryg-o2jam",
  "ryg-vos",
  "thiserror 2.0.24",
+ "walkdir",
 ]
 
 [[package]]
