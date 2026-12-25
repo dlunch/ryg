@@ -13,6 +13,9 @@ pub type Frame = [f32; 2];
 /// Longest stretch rendered at once.
 const BLOCK_SIZE: usize = 256;
 
+/// Most the volume changes from one frame to the next, as a jump would click. From silence to full takes about 20 ms.
+const VOLUME_SLOPE: f32 = 0.001;
+
 pub enum Action {
     PlaySample {
         id: SampleId,
@@ -82,6 +85,8 @@ pub struct Mixer {
     /// Number of frames rendered so far.
     frame: u64,
     volume: f32,
+    /// Where the volume is on its way to `volume`.
+    current_volume: f32,
     samples: HashMap<SampleId, Box<[Frame]>>,
     /// The sounding ones, at most one of each id.
     voices: Vec<Voice>,
@@ -99,6 +104,7 @@ impl Mixer {
         Self {
             frame: 0,
             volume,
+            current_volume: volume,
             voices: Vec::new(),
             samples,
             synthesizer,
@@ -111,6 +117,10 @@ impl Mixer {
 
     pub fn frame(&self) -> u64 {
         self.frame
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume;
     }
 
     /// Falls silent, forgets everything scheduled, and counts the frames from 0 again.
@@ -213,8 +223,9 @@ impl Mixer {
             voice.position += block.len();
             block.len() < rest.len()
         });
-        for sample in block.as_flattened_mut() {
-            *sample *= self.volume;
+        for frame in block {
+            self.current_volume += (self.volume - self.current_volume).clamp(-VOLUME_SLOPE, VOLUME_SLOPE);
+            *frame = frame.map(|sample| sample * self.current_volume);
         }
     }
 
@@ -275,8 +286,8 @@ mod tests {
     #[test]
     fn requested_sample_starts_at_the_next_buffer_with_its_gain() {
         let mut mixer = mixer();
-        mixer.volume = 0.5;
-        render(&mut mixer, 256, 256);
+        mixer.set_volume(0.5);
+        render(&mut mixer, 1024, 256);
 
         mixer.perform(Action::PlaySample {
             id: IMPULSE,
@@ -285,6 +296,24 @@ mod tests {
         });
 
         assert_eq!(render(&mut mixer, 2, 256), [[0.5, 0.25], [0.0, 0.0]]);
+    }
+
+    #[test]
+    fn volume_changes_without_a_jump() {
+        let mut mixer = mixer();
+        mixer.perform(play(STEADY, VOICE));
+        render(&mut mixer, 100, 256);
+
+        mixer.set_volume(0.8);
+
+        let heard = render(&mut mixer, 500, 256);
+        assert!(
+            heard
+                .windows(2)
+                .all(|pair| (pair[0][0] - pair[1][0]).abs() <= 0.25 * VOLUME_SLOPE + f32::EPSILON)
+        );
+        assert!(heard[0][0] > 0.249);
+        assert_eq!(heard[499], [0.25 * 0.8; 2]);
     }
 
     #[test]

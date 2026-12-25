@@ -64,6 +64,7 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` ends the 
 | During a song | |
 | --- | --- |
 | `Up` `Down` | Faster or slower scrolling, by 0.25 from 0.25 to 10 |
+| `Right` `Left` | Louder or quieter, by 5% |
 | `R` | Start the song over, also from the result screen |
 
 ## Credits

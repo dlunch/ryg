@@ -142,6 +142,7 @@ fn return_to_setup(mut exits: MessageReader<AppExit>, snapshot: Res<Snapshot>) {
         canvas.remove();
     }
     element::<HtmlInputElement>("speed").set_value_as_number(snapshot.settings.speed.into());
+    element::<HtmlInputElement>("volume").set_value_as_number(snapshot.settings.volume.into());
     element::<HtmlElement>("setup").set_hidden(false);
     enable_controls();
 }

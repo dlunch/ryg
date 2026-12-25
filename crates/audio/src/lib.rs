@@ -65,6 +65,7 @@ struct Progress {
 
 enum Request {
     Perform(Action),
+    SetVolume(f32),
     /// To play `bgm`, pairs of a frame and what happens there, from the start.
     Restart {
         bgm: Vec<(u64, Action)>,
@@ -121,6 +122,7 @@ impl Audio {
                 for request in received_requests.try_iter() {
                     match request {
                         Request::Perform(action) => mixer.perform(action),
+                        Request::SetVolume(volume) => mixer.set_volume(volume),
                         Request::Restart { bgm } => {
                             mixer.reset();
                             for (frame, action) in bgm {
@@ -163,6 +165,10 @@ impl Audio {
 
     pub fn start(&self) -> Result<(), Error> {
         Ok(self.stream.play()?)
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.request(Request::SetVolume(volume));
     }
 
     /// Starts `chart`, which has to be the one given to `new`, over from its lead-in.

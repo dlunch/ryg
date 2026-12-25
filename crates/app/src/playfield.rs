@@ -360,6 +360,10 @@ pub fn show_settings(
         text.set_if_neq(format!("SPEED {:.2}", settings.speed));
         *shown_until = time.elapsed() + SETTING_DURATION;
     }
+    if settings.volume != last.volume {
+        text.set_if_neq(format!("VOLUME {:.0}%", settings.volume * 100.0));
+        *shown_until = time.elapsed() + SETTING_DURATION;
+    }
     if time.elapsed() >= *shown_until {
         text.set_if_neq(String::new());
     }

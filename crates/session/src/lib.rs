@@ -19,6 +19,7 @@ const LEAD_IN: Duration = Duration::from_secs(COUNTDOWN as u64).saturating_add(G
 /// Scroll speeds to choose from.
 pub const SPEEDS: RangeInclusive<f32> = 0.25..=10.0;
 const SPEED_STEP: f32 = 0.25;
+const VOLUME_STEP: f32 = 0.05;
 
 /// What the user can change during a song and wants to keep for the next one.
 #[derive(Clone, Copy, PartialEq)]
@@ -148,6 +149,11 @@ impl Session {
 
     pub fn change_speed(&mut self, direction: Step) {
         self.settings.speed = step(self.settings.speed, direction, SPEED_STEP, SPEEDS);
+    }
+
+    pub fn change_volume(&mut self, direction: Step) {
+        self.settings.volume = step(self.settings.volume, direction, VOLUME_STEP, 0.0..=1.0);
+        self.audio.set_volume(self.settings.volume);
     }
 
     pub fn frame(&mut self, at: Instant) -> Frame {
