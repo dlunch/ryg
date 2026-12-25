@@ -135,20 +135,27 @@ pub fn add_to(app: &mut App) {
         .add_systems(RenderGraph, draw.before(camera_driver));
 }
 
-fn take_images(playback: Option<Single<&mut Playback>>, mut images: ResMut<Assets<Image>>) {
-    let Some(mut playback) = playback else { return };
+fn take_images(playback: Option<Single<&mut Playback>>, mut images: ResMut<Assets<Image>>) -> Result {
+    let Some(mut playback) = playback else { return Ok(()) };
     let time = playback.time;
     for (id, change) in playback.source.changes(time) {
         match change {
             Change::Show(image) => {
                 let image = Image::from_dynamic(image.into(), false, RenderAssetUsages::RENDER_WORLD);
-                playback.images.insert(id, images.add(image));
+                match playback.images.get(&id) {
+                    Some(shown) => images.insert(shown, image)?,
+                    None => {
+                        playback.images.insert(id, images.add(image));
+                    }
+                }
             }
             Change::Drop => {
                 playback.images.remove(&id);
             }
         }
     }
+
+    Ok(())
 }
 
 fn create_pipeline(mut commands: Commands, assets: Res<AssetServer>, device: Res<RenderDevice>) {

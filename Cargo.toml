@@ -21,6 +21,7 @@ clap = { version = "4", features = ["derive"] }
 cpal = "0.18.2"
 crc32fast = { version = "1", default-features = false }
 encoding_rs = "0.8"
+filmcraft-mpeg2v = { version = "=0.9.0", default-features = false }
 futures-util = { version = "0.3", default-features = false }
 glam = "0.33"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }

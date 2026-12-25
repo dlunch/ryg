@@ -1,7 +1,7 @@
 use std::{io::Cursor, sync::Arc};
 
 use image::{ImageFormat, RgbImage};
-use ryg_animation::{Animation, Quad};
+use ryg_animation::{Animation, ImageData, Quad};
 use ryg_bms::{Error, load, media_files, stage_file};
 use ryg_chart::{Beat, BgmAction, Chart, SampleId, Sound};
 use ryg_vfs::{FilePath, Vfs};
@@ -194,7 +194,7 @@ fn names_the_files_it_refers_to() {
     let files = directory(
         b"\
 #STAGEFILE image\\title.bmp\n#WAV01 drum\\a.WAV\n#WAV02 b\n
-#BMP00 miss.jpg\n#BMP01 video.mpg\n#BMP02 not used.bmp\n#00004:01\n",
+#BMP00 miss.jpg\n#BMP01 video.wmv\n#BMP02 not used.bmp\n#00004:01\n",
     );
     let paths = |paths: Vec<FilePath>| paths.iter().map(FilePath::to_string).collect::<Vec<_>>().join(" ");
 
@@ -205,14 +205,14 @@ fn names_the_files_it_refers_to() {
         [
             "b b.wav b.ogg b.mp3 b.flac",
             "drum/a.WAV drum/a.wav drum/a.ogg drum/a.mp3 drum/a.flac",
-            "miss.jpg miss.bmp miss.png miss.jpg miss.jpeg",
-            "video.bmp video.png video.jpg video.jpeg",
+            "miss.jpg miss.mpg miss.mpeg miss.m1v miss.m2v miss.jpg miss.jpeg miss.bmp miss.png",
+            "video.mpg video.mpeg video.m1v video.m2v video.jpg video.jpeg video.bmp video.png",
         ]
     );
     let picture = stage_file(&files, &CHART.into()).unwrap();
     assert_eq!(
         picture.map(paths).as_deref(),
-        Some("image/title.bmp image/title.bmp image/title.png image/title.jpg image/title.jpeg")
+        Some("image/title.bmp image/title.jpg image/title.jpeg image/title.bmp image/title.png")
     );
     assert!(stage_file(&directory(b"#TITLE Song"), &CHART.into()).unwrap().is_none());
 }
@@ -257,7 +257,10 @@ fn shows_pictures_on_two_layers() {
     let shown = [0.4, 0.6, 1.1, 1.6, 2.1].map(|time| areas(&animation.quads_at(time)));
     assert_eq!(shown, [vec![], vec![WHOLE], vec![SMALL], vec![SMALL], vec![WHOLE]]);
     // The same picture is there twice, as only the layer has transparent parts.
-    let is_black_transparent = |time| animation.images[animation.quads_at(time)[0].image.unwrap().0].is_black_transparent;
+    let is_black_transparent = |time| match &animation.images[animation.quads_at(time)[0].image.unwrap().0] {
+        ImageData::Still(file) => file.is_black_transparent,
+        ImageData::Video { .. } => panic!("not a picture"),
+    };
     assert_eq!([0.6, 1.1, 1.6, 2.1].map(is_black_transparent), [false, false, true, true]);
 }
 
@@ -269,6 +272,29 @@ fn fits_all_pictures_into_the_largest() {
     assert_eq!(areas(&animation.quads_at(0.1)), [[[0.0; 2], [640.0, 480.0]]]);
     // The canvas of the small one is as high as the stage.
     assert_eq!(areas(&animation.quads_at(1.1)), [[[226.25, 0.0], [413.75, 93.75]]]);
+}
+
+#[test]
+fn plays_videos_from_their_objects_on() {
+    let mut files = directory(b"#BPM 120\n#00011:01\n#BMP01 video.wmv\n#00004:01\n#00104:01\n#00107:01\n");
+    // Three seconds long.
+    let video = include_bytes!("../../animation/tests/videos/mpeg1.mpg");
+    files.insert("video.mpg".into(), Arc::<[u8]>::from(video.as_slice()));
+
+    let animation = load(&files, &CHART.into()).unwrap().background.unwrap();
+
+    assert_eq!(animation.stage.to_array(), [16.0; 2]);
+    let starts = |time| {
+        let start = |quad: &Quad| match animation.images[quad.image.unwrap().0] {
+            ImageData::Video { start, .. } => start,
+            ImageData::Still(_) => panic!("not a video"),
+        };
+        animation.quads_at(time).iter().map(start).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        [0.0, 1.9, 2.0, 4.9, 5.1].map(starts),
+        [vec![0.0], vec![0.0], vec![2.0; 2], vec![2.0; 2], vec![]]
+    );
 }
 
 #[test]

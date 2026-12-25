@@ -21,8 +21,9 @@ const DEFAULT_BPM: f64 = 130.0;
 
 /// Extensions a sound may have instead of the one in its `#WAVxx`: packages are commonly converted without editing the charts.
 const AUDIO_EXTENSIONS: [&str; 4] = ["wav", "ogg", "mp3", "flac"];
-/// The same for pictures.
-const IMAGE_EXTENSIONS: [&str; 4] = ["bmp", "png", "jpg", "jpeg"];
+/// The same for what is seen. All of these can be decoded.
+const VIDEO_EXTENSIONS: [&str; 4] = ["mpg", "mpeg", "m1v", "m2v"];
+const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "bmp", "png"];
 
 /// Channels of the lanes of each key mode, from left to right. 16 and 26 are the scratches.
 ///
@@ -64,7 +65,7 @@ struct KeyNote {
     id: ObjectId,
 }
 
-/// The sounds and pictures that `load` reads besides the chart at `path`. Of the paths of each, in order, the first one that exists is the file.
+/// The sounds, pictures and videos that `load` reads besides the chart at `path`. Of the paths of each, in order, the first one that exists is the file.
 pub fn media_files(files: &Vfs, path: &FilePath) -> Result<Vec<Vec<FilePath>>, Error> {
     let data = files.read(path)?;
     let text = encoding::decode(&data);
@@ -81,12 +82,12 @@ pub fn stage_file(files: &Vfs, path: &FilePath) -> Result<Option<Vec<FilePath>>,
     let text = encoding::decode(&data);
     let name = Source::parse(&control_flow::resolve(&text)).stage_file;
 
-    Ok((!name.is_empty()).then(|| picture_paths(path, name)))
+    Ok((!name.is_empty()).then(|| visual_alternatives(path, name, &IMAGE_EXTENSIONS)))
 }
 
 /// Loads the chart at `path`.
 ///
-/// Sounds and pictures without a file are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
+/// Sounds, pictures and videos without a file are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
 pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
     let data = files.read(path)?;
     let text = encoding::decode(&data);
@@ -292,10 +293,10 @@ fn alternatives(path: &FilePath, name: &str, extensions: &[&str]) -> Vec<FilePat
     [vec![named], converted].concat()
 }
 
-/// Like `alternatives`, but without a file that is not an image, such as a video. A picture may be there in its place.
-fn picture_paths(path: &FilePath, name: &str) -> Vec<FilePath> {
-    let mut paths = alternatives(path, name, &IMAGE_EXTENSIONS);
-    paths.retain(|path| IMAGE_EXTENSIONS.contains(&path.extension().as_str()));
+/// Like `alternatives`, but without the named file if it has none of the `extensions`, such as a video of an unknown format.
+fn visual_alternatives(path: &FilePath, name: &str, extensions: &[&str]) -> Vec<FilePath> {
+    let mut paths = alternatives(path, name, extensions);
+    paths.retain(|path| extensions.contains(&path.extension().as_str()));
 
     paths
 }

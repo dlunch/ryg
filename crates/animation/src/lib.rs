@@ -2,6 +2,8 @@
 
 mod decoder;
 mod images;
+mod program_stream;
+mod video;
 
 use std::{array, sync::Arc};
 
@@ -10,6 +12,7 @@ use glam::{UVec2, Vec2, Vec4};
 pub use self::{
     decoder::{Change, Decoder, decode_image},
     images::{Images, MAX_IMAGE_SIZE},
+    video::{Video, VideoError, VideoPlayer},
 };
 
 pub struct Animation {
@@ -20,7 +23,17 @@ pub struct Animation {
     /// A channel that is shown in place of the others for a while, when something happens that the animation does not know of.
     pub cutaway: Vec<Cue>,
     pub clips: Vec<Clip>,
-    pub images: Vec<ImageFile>,
+    pub images: Vec<ImageData>,
+}
+
+pub enum ImageData {
+    Still(ImageFile),
+    /// An image that changes, independently of the clips that show it.
+    Video {
+        video: Arc<Video>,
+        /// When the first picture is seen, in seconds.
+        start: f64,
+    },
 }
 
 pub struct ImageFile {

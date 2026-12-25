@@ -2,21 +2,21 @@ use std::{io::Cursor, iter, sync::Arc};
 
 use glam::{UVec2, Vec2};
 use image::{ImageFormat, Rgba, RgbaImage};
-use ryg_animation::{Animation, Area, Change, Clip, ClipId, Cue, Decoder, ImageFile, ImageId, Play, Repeat};
+use ryg_animation::{Animation, Area, Change, Clip, ClipId, Cue, Decoder, ImageData, ImageFile, ImageId, Play, Repeat};
 
 const SIZE: UVec2 = UVec2::new(2, 1);
 
 /// A black and a nearly black pixel.
-fn image_file(is_black_transparent: bool) -> ImageFile {
+fn image_file(is_black_transparent: bool) -> ImageData {
     let mut file = Cursor::new(Vec::new());
     RgbaImage::from_fn(SIZE.x, SIZE.y, |x, _| Rgba([0, 0, x as u8, 255]))
         .write_to(&mut file, ImageFormat::Png)
         .unwrap();
 
-    ImageFile {
+    ImageData::Still(ImageFile {
         contents: file.into_inner().into(),
         is_black_transparent,
-    }
+    })
 }
 
 /// Shows an image from each of the times on.
@@ -32,7 +32,7 @@ fn cues(images: &[(f64, usize)]) -> Vec<Cue> {
     images.iter().map(cue).collect()
 }
 
-fn animation(images: Vec<ImageFile>, channels: Vec<Vec<Cue>>, cutaway: Vec<Cue>) -> Decoder {
+fn animation(images: Vec<ImageData>, channels: Vec<Vec<Cue>>, cutaway: Vec<Cue>) -> Decoder {
     let area = Area {
         origin: Vec2::ZERO,
         size: SIZE.as_vec2(),
@@ -85,10 +85,10 @@ fn makes_black_transparent_where_it_should_be() {
 
 #[test]
 fn goes_on_without_images_that_are_broken() {
-    let broken = ImageFile {
+    let broken = ImageData::Still(ImageFile {
         contents: b"BM".as_slice().into(),
         is_black_transparent: false,
-    };
+    });
     let mut decoder = animation(vec![broken, image_file(false)], vec![cues(&[(0.0, 0), (1.0, 1)])], Vec::new());
 
     assert_eq!(changes(&mut decoder, 0.0), [vec![1], vec![]]);

@@ -103,6 +103,6 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Option<Animation>, Error> {
         channels,
         clips,
         cutaway: Vec::new(),
-        images: images.files,
+        images: images.images,
     }))
 }

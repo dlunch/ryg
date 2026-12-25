@@ -2666,6 +2666,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "filmcraft-mpeg2v"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e014fdc8f78eff0f4280a829b78f04a561f0ea5caf4a9d3506adb4b00c7819e"
+dependencies = [
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4804,9 +4813,11 @@ checksum = "fa4bcfea87b1b7f7a4c3eecc18934a88943b0cd3c16b69965aed94ffa4868954"
 name = "ryg-animation"
 version = "0.1.0"
 dependencies = [
+ "filmcraft-mpeg2v",
  "glam",
  "image",
  "ryg-vfs",
+ "thiserror 2.0.24",
  "tracing",
 ]
 

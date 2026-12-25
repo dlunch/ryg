@@ -5,7 +5,7 @@ use image::ImageReader;
 use ryg_vfs::{FilePath, ReadError, Vfs};
 use tracing::warn;
 
-use crate::{ImageFile, ImageId};
+use crate::{ImageData, ImageFile, ImageId, Video};
 
 /// Largest side of an image in pixels. Textures may be this large wherever wgpu runs on a desktop, and in every browser with WebGL 2.
 pub const MAX_IMAGE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 2048 } else { 8192 };
@@ -13,11 +13,13 @@ pub const MAX_IMAGE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 2048 } else { 
 /// Collects the images of an animation, each of them once.
 #[derive(Default)]
 pub struct Images {
-    pub files: Vec<ImageFile>,
-    /// In pixels, of each of `files`.
+    pub images: Vec<ImageData>,
+    /// In pixels, of each of `images`.
     pub sizes: Vec<UVec2>,
     /// By path and transparency. `None` for those that cannot be used.
     ids: BTreeMap<(FilePath, bool), Option<ImageId>>,
+    /// `None` for those that cannot be used.
+    videos: BTreeMap<FilePath, Option<Arc<Video>>>,
 }
 
 impl Images {
@@ -30,16 +32,35 @@ impl Images {
 
         let image = read(files, path).inspect_err(|error| warn!("{path} is left out: {error}")).ok();
         let id = image.map(|(contents, size)| {
-            self.files.push(ImageFile {
+            let file = ImageFile {
                 contents,
                 is_black_transparent,
-            });
-            self.sizes.push(size);
-            ImageId(self.files.len() - 1)
+            };
+            self.push(ImageData::Still(file), size)
         });
         self.ids.insert(key, id);
 
         id
+    }
+
+    /// The video in the file at `path`, whose first picture is seen at the time `start`, or `None` if it cannot be used.
+    pub fn add_video(&mut self, files: &Vfs, path: &FilePath, start: f64) -> Option<ImageId> {
+        let open = |path: &FilePath| Ok::<_, ReadError>(Arc::new(Video::open(&files.read(path)?)?));
+        let video = self
+            .videos
+            .entry(path.clone())
+            .or_insert_with_key(|path| open(path).inspect_err(|error| warn!("{path} is left out: {error}")).ok());
+        let video = video.clone()?;
+        let size = video.size();
+
+        Some(self.push(ImageData::Video { video, start }, size))
+    }
+
+    fn push(&mut self, image: ImageData, size: UVec2) -> ImageId {
+        self.images.push(image);
+        self.sizes.push(size);
+
+        ImageId(self.images.len() - 1)
     }
 }
 

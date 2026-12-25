@@ -5,8 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+filmcraft-mpeg2v = { workspace = true }
 glam = { workspace = true }
 image = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 
 ryg-vfs = { workspace = true }
