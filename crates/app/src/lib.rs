@@ -49,7 +49,7 @@ pub use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
-    loading::{Cover, LoadChart},
+    loading::LoadChart,
     song_list::Library,
     window::{run, run_list},
 };

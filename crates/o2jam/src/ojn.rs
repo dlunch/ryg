@@ -15,7 +15,17 @@ use crate::{
     text::detect_encoding,
 };
 
-const DIFFICULTIES: [&str; 3] = ["Easy", "Normal", "Hard"];
+/// The charts of a file, in their order in it.
+#[derive(Clone, Copy, Debug)]
+pub enum Difficulty {
+    Easy,
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    pub const ALL: [Self; 3] = [Self::Easy, Self::Normal, Self::Hard];
+}
 
 const MEASURE_LENGTH_CHANNEL: u16 = 0;
 const TEMPO_CHANNEL: u16 = 1;
@@ -171,39 +181,31 @@ impl<'a> Song<'a> {
         cover.ok_or(Error::Truncated("OJN"))
     }
 
-    pub fn charts(&self, samples: &Samples) -> Result<Vec<Chart>, Error> {
-        iter::zip(self.names(), iter::zip(self.header.block_offsets, self.header.block_counts))
-            .map(|(name, (offset, count))| self.chart(name, &self.blocks(offset, count)?, samples))
-            .collect()
+    /// Describes `chart` by the header alone.
+    pub fn info(&self, difficulty: Difficulty) -> Result<ChartInfo, Error> {
+        Ok(ChartInfo {
+            title: self.text(&self.header.title),
+            artist: self.text(&self.header.artist),
+            name: self.name(difficulty),
+            level: None,
+            lane_count: LANE_COUNT,
+            note_count: None,
+            bpm: tempo(self.header.tempo)?,
+        })
     }
 
-    /// Describes `charts` by the header alone.
-    pub fn infos(&self) -> Result<Vec<ChartInfo>, Error> {
-        self.names()
-            .map(|name| {
-                Ok(ChartInfo {
-                    title: self.text(&self.header.title),
-                    artist: self.text(&self.header.artist),
-                    name,
-                    level: None,
-                    lane_count: LANE_COUNT,
-                    note_count: None,
-                    bpm: tempo(self.header.tempo)?,
-                })
-            })
-            .collect()
-    }
-
-    fn names(&self) -> impl Iterator<Item = String> {
-        iter::zip(DIFFICULTIES, self.header.levels).map(|(difficulty, level)| format!("{difficulty} {level}"))
+    fn name(&self, difficulty: Difficulty) -> String {
+        format!("{difficulty:?} {}", self.header.levels[difficulty as usize])
     }
 
     fn text(&self, field: &[u8]) -> String {
         self.encoding.decode_without_bom_handling(until_nul(field)).0.into_owned()
     }
 
-    fn blocks(&self, offset: U32, count: U32) -> Result<Vec<Block<'a>>, Error> {
-        let mut rest = self.file.get(offset.get() as usize..).ok_or(Error::Truncated("OJN"))?;
+    fn blocks(&self, difficulty: Difficulty) -> Result<Vec<Block<'a>>, Error> {
+        let offset = self.header.block_offsets[difficulty as usize].get() as usize;
+        let count = self.header.block_counts[difficulty as usize];
+        let mut rest = self.file.get(offset..).ok_or(Error::Truncated("OJN"))?;
 
         (0..count.get())
             .map(|_| {
@@ -231,8 +233,9 @@ impl<'a> Song<'a> {
             .collect()
     }
 
-    fn chart(&self, name: String, blocks: &[Block], samples: &Samples) -> Result<Chart, Error> {
-        let bar_lines = bar_lines(blocks)?;
+    pub fn chart(&self, difficulty: Difficulty, samples: Samples) -> Result<Chart, Error> {
+        let blocks = self.blocks(difficulty)?;
+        let bar_lines = bar_lines(&blocks)?;
         let positions = |block: &Block, count: usize| {
             let start = bar_lines[block.measure];
             (0..count).map(move |index| start + Beat(FULL_MEASURE.0 * index as f64 / count as f64))
@@ -254,14 +257,14 @@ impl<'a> Song<'a> {
             match block.cells {
                 Cells::MeasureLength(_) => {}
                 Cells::Tempo(cells) => {
-                    for (beat, cell) in iter::zip(positions(block, cells.len()), cells) {
+                    for (beat, cell) in iter::zip(positions(&block, cells.len()), cells) {
                         if cell.get() != 0.0 {
                             tempo_changes.push((beat, tempo(*cell)?));
                         }
                     }
                 }
                 Cells::Lane(lane, cells) => {
-                    for (beat, cell) in iter::zip(positions(block, cells.len()), cells) {
+                    for (beat, cell) in iter::zip(positions(&block, cells.len()), cells) {
                         if let Some(index) = cell.reference.get().checked_sub(1) {
                             lanes[usize::from(lane)].push(LaneEvent {
                                 beat,
@@ -272,7 +275,7 @@ impl<'a> Song<'a> {
                     }
                 }
                 Cells::Background(cells) => {
-                    for (beat, cell) in iter::zip(positions(block, cells.len()), cells) {
+                    for (beat, cell) in iter::zip(positions(&block, cells.len()), cells) {
                         // A hold in the background repeats its reference at the end, where the sound must not start again.
                         if let Some(index) = cell.reference.get().checked_sub(1)
                             && cell.kind.shape() != NoteShape::HoldEnd
@@ -299,14 +302,14 @@ impl<'a> Song<'a> {
         Ok(Chart {
             title: self.text(&self.header.title),
             artist: self.text(&self.header.artist),
-            name,
+            name: self.name(difficulty),
             level: None,
             lane_count: LANE_COUNT,
             timing: Timing::new(tempo(self.header.tempo)?, &tempo_changes, &[]),
             notes,
             bgm,
             bar_lines,
-            samples: samples.clone(),
+            samples,
             background: None,
         })
     }

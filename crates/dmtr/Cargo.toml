@@ -6,9 +6,9 @@ license.workspace = true
 
 [dependencies]
 crc32fast = { workspace = true }
+encoding_rs = { workspace = true }
 glam = { workspace = true }
 image = { workspace = true }
-lzokay-native = { workspace = true }
 rand_mt = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -16,3 +16,4 @@ zerocopy = { workspace = true }
 
 ryg-animation = { workspace = true }
 ryg-chart = { workspace = true }
+ryg-vfs = { workspace = true }

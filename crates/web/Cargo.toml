@@ -40,3 +40,4 @@ web-sys = { workspace = true, features = [
 ryg-app = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-loader = { workspace = true }
+ryg-vfs = { workspace = true }

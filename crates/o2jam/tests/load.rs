@@ -1,7 +1,8 @@
-use std::iter;
+use std::{iter, sync::Arc};
 
 use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound};
-use ryg_o2jam::{Error, cover, load, scan, sound_file};
+use ryg_o2jam::{Difficulty, Error, HEADER_SIZE, sound_file};
+use ryg_vfs::Vfs;
 
 const TAP: u8 = 0;
 const HOLD_START: u8 = 2;
@@ -17,8 +18,6 @@ fn block(measure: u32, channel: u16, cells: &[[u8; 4]]) -> Vec<u8> {
     let header = [&measure.to_le_bytes()[..], &channel.to_le_bytes(), &(cells.len() as u16).to_le_bytes()].concat();
     [header, cells.concat()].concat()
 }
-
-const HEADER_SIZE: usize = 300;
 
 /// A note file at 120 bpm whose three difficulties, of the levels 3, 12 and 140, share the given blocks.
 fn ojn(title: &[u8], artist: &[u8], blocks: &[Vec<u8>]) -> Vec<u8> {
@@ -87,8 +86,23 @@ fn omc(signature: &[u8; 4], key_sounds: &[&[u8]], tracks: &[&[u8]]) -> Vec<u8> {
 
 const PCM_FORMAT: [u8; 16] = [1, 0, 1, 0, 0x22, 0x56, 0, 0, 0x44, 0xac, 0, 0, 2, 0, 16, 0];
 
+const CHART: &str = "song.ojn";
+
+fn directory(ojn: &[u8], ojm: &[u8]) -> Vfs {
+    let mut files = Vfs::default();
+    files.insert(CHART.into(), Arc::<[u8]>::from(ojn));
+    files.insert("Song.OJM".into(), Arc::<[u8]>::from(ojm));
+    files
+}
+
+fn load(ojn: &[u8], ojm: &[u8]) -> Result<Vec<Chart>, Error> {
+    let files = directory(ojn, ojm);
+    let charts = Difficulty::ALL.map(|difficulty| ryg_o2jam::load(&files, &CHART.into(), difficulty));
+
+    charts.into_iter().collect()
+}
+
 fn load_with(ojn: &[u8], ojm: Vec<u8>) -> Vec<Chart> {
-    assert_eq!(sound_file(ojn).unwrap(), "song.ojm");
     load(ojn, &ojm).unwrap()
 }
 
@@ -160,6 +174,11 @@ fn places_notes_and_sounds_by_measure() {
 fn scans_what_a_song_list_shows_from_the_header() {
     let ojn = ojn(b"Title", b"Artist", &[block(0, 2, &[note(1, 0, TAP)])]);
 
+    let scan = |ojn: &[u8]| -> Result<Vec<_>, _> {
+        let files = directory(ojn, b"");
+        let infos = Difficulty::ALL.map(|difficulty| ryg_o2jam::scan(&files, &CHART.into(), difficulty));
+        infos.into_iter().collect()
+    };
     let shown = |info: ChartInfo| (info.title, info.artist, info.name, info.lane_count, info.bpm);
     let scanned: Vec<_> = scan(&ojn[..HEADER_SIZE]).unwrap().into_iter().map(shown).collect();
     let expected = ["Easy 3", "Normal 12", "Hard 140"].map(|name| ("Title".to_owned(), "Artist".to_owned(), name.to_owned(), 7, 120.0));
@@ -171,13 +190,14 @@ fn scans_what_a_song_list_shows_from_the_header() {
 
 #[test]
 fn takes_the_cover_out_of_the_note_file() {
+    let cover = |ojn: &[u8]| ryg_o2jam::cover(&directory(ojn, b""), &CHART.into());
     let mut file = ojn(b"", b"", &[]);
     assert_eq!(cover(&file).unwrap(), None);
 
     file.extend(b"picture, thumbnail");
     file[268..][..4].copy_from_slice(&7u32.to_le_bytes());
     file[296..][..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
-    assert_eq!(cover(&file).unwrap(), Some(&b"picture"[..]));
+    assert_eq!(cover(&file).unwrap().as_deref(), Some(&b"picture"[..]));
 
     file.truncate(HEADER_SIZE + 6);
     assert!(matches!(cover(&file), Err(Error::Truncated("OJN"))));
@@ -264,6 +284,13 @@ fn detects_code_page_of_header_strings() {
     assert_eq!(japanese, ("夏祭り".to_owned(), String::new()));
     let chinese = decode(b"\xcd\xaf\xbb\xb0", b"\xb9\xe2\xc1\xbc");
     assert_eq!(chinese, ("童话".to_owned(), "光良".to_owned()));
+}
+
+#[test]
+fn names_its_sound_file() {
+    let files = directory(&ojn(b"", b"", &[]), b"");
+
+    assert_eq!(sound_file(&files, &CHART.into()).unwrap().as_str(), "song.ojm");
 }
 
 #[test]

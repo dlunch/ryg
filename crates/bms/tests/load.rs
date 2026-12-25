@@ -1,14 +1,26 @@
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use ryg_bms::{Error, load, sound_files, stage_file};
 use ryg_chart::{Beat, BgmAction, Chart, SampleId, Sound};
+use ryg_vfs::{FilePath, Vfs};
 
 /// Loads a chart whose directory has the files `a.wav`, `b.ogg` and `drum/c.wav`, each containing its own name.
 fn load_chart(data: impl AsRef<[u8]>) -> Chart {
-    let find = |name: &str| ["a.wav", "b.ogg", "drum/c.wav"].contains(&name).then(|| name.as_bytes().into());
-    let files = sound_files(data.as_ref(), find);
+    let mut files = directory(data.as_ref());
+    for name in ["a.wav", "b.ogg", "drum/c.wav"] {
+        files.insert(name.into(), Arc::<[u8]>::from(name.as_bytes()));
+    }
 
-    load(data.as_ref(), &files).unwrap().remove(0)
+    load(&files, &CHART.into()).unwrap()
+}
+
+const CHART: &str = "chart.bms";
+
+/// A directory with nothing but the chart.
+fn directory(chart: &[u8]) -> Vfs {
+    let mut files = Vfs::default();
+    files.insert(CHART.into(), Arc::<[u8]>::from(chart));
+    files
 }
 
 /// `(lane, beat, hold end)`
@@ -176,26 +188,32 @@ fn separates_the_chart_from_the_song_in_titles() {
 }
 
 #[test]
-fn finds_the_picture_of_the_song() {
-    let find = |name: &str| (name == "image/title.jpg").then(|| name.to_owned());
+fn names_the_files_it_refers_to() {
+    let files = directory(b"#STAGEFILE image\\title.bmp\n#WAV01 drum\\a.WAV\n#WAV02 b\n");
+    let paths = |paths: Vec<FilePath>| paths.iter().map(FilePath::to_string).collect::<Vec<_>>().join(" ");
 
-    let converted = stage_file(b"#STAGEFILE image\\title.bmp", find);
-    let missing = stage_file(b"#STAGEFILE other.bmp", find);
-    let none = stage_file(b"#TITLE Song", find);
-
-    assert_eq!(converted.unwrap().as_deref(), Some("image/title.jpg"));
-    assert!(matches!(missing, Err(Error::MissingPicture(name)) if name == "other.bmp"));
-    assert_eq!(none.unwrap(), None);
+    let mut sounds: Vec<_> = sound_files(&files, &CHART.into()).unwrap().into_iter().map(paths).collect();
+    sounds.sort();
+    assert_eq!(
+        sounds,
+        ["b b.wav b.ogg b.mp3 b.flac", "drum/a.WAV drum/a.wav drum/a.ogg drum/a.mp3 drum/a.flac"]
+    );
+    let picture = stage_file(&files, &CHART.into()).unwrap();
+    assert_eq!(
+        picture.map(paths).as_deref(),
+        Some("image/title.bmp image/title.bmp image/title.png image/title.jpg image/title.jpeg")
+    );
+    assert!(stage_file(&directory(b"#TITLE Song"), &CHART.into()).unwrap().is_none());
 }
 
 #[test]
 fn reports_unusable_input() {
-    let no_files = HashMap::new();
+    let load = |data: &[u8]| load(&directory(data), &CHART.into());
 
-    assert!(matches!(load(b"\x00\xff#:#1:\n#001", &no_files), Err(Error::NoObjects)));
-    assert!(matches!(load(b"#LNTYPE 2\n#00051:0101", &no_files), Err(Error::UnsupportedLongNotes)));
+    assert!(matches!(load(b"\x00\xff#:#1:\n#001"), Err(Error::NoObjects)));
+    assert!(matches!(load(b"#LNTYPE 2\n#00051:0101"), Err(Error::UnsupportedLongNotes)));
 
-    let silent = load("#WAV01 a.wav\n#00011:0音1\n#000é:01\n#É é".as_bytes(), &no_files).unwrap();
-    assert!(silent[0].samples.is_empty());
-    assert!(!silent[0].samples.contains_key(&SampleId(0)));
+    let silent = load("#WAV01 a.wav\n#00011:0音1\n#000é:01\n#É é".as_bytes()).unwrap();
+    assert!(silent.samples.is_empty());
+    assert!(!silent.samples.contains_key(&SampleId(0)));
 }

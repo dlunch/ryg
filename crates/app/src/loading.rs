@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::anyhow;
 use bevy::{prelude::*, sprite::Anchor, text::TextBounds};
-use ryg_animation::Animation;
 use ryg_chart::{Chart, ChartInfo};
+use ryg_loader::Cover;
 use ryg_session::Settings;
 
 use crate::{
@@ -25,14 +25,6 @@ const TEXT_AREA: Vec2 = Vec2::new(560.0, 180.0);
 const TEXT_TOP: f32 = WINDOW_SIZE.y / 2.0 - PICTURE_AREA.y - 24.0;
 /// From the bottom left corner, where a scene leaves room.
 const HINT_MARGIN: f32 = 20.0;
-
-/// What a song has to be shown while it is loaded.
-pub enum Cover {
-    /// The contents of an image file.
-    Picture(Vec<u8>),
-    /// Names the song itself.
-    Scene(Animation),
-}
 
 /// Loads the chart with an index from a file. If its song has a cover, passes that to the function as early as possible.
 pub type LoadChart = fn(&Path, usize, &dyn Fn(Cover)) -> anyhow::Result<Chart>;

@@ -186,7 +186,7 @@ pub struct Pattern {
     pub tempo: f64,
     pub bar_lines: Vec<Beat>,
     /// File names by the index notes refer to.
-    pub instruments: HashMap<u16, Vec<u8>>,
+    pub instruments: HashMap<u16, String>,
     /// Events of each track in order.
     pub tracks: Vec<Vec<(Beat, Event)>>,
 }
@@ -225,7 +225,7 @@ impl Pattern {
                 let instrument: &Instrument = take(&mut rest)?;
                 (instrument.index.get(), &instrument.file_name)
             };
-            instruments.insert(index, name(file_name).to_vec());
+            instruments.insert(index, name(file_name));
         }
 
         let mut tracks = Vec::new();

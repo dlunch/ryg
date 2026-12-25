@@ -1,18 +1,19 @@
-//! Builds a chart from each playable pattern of a song pak.
+//! Builds a chart from a pattern and the files that belong to it.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{BTreeMap, HashMap, btree_map, hash_map},
     sync::Arc,
 };
 
 use ryg_animation::Animation;
 use ryg_chart::{BgmAction, BgmEvent, Chart, ChartInfo, Note, SampleId, Sound, Timing, VoiceId};
+use ryg_vfs::{FilePath, Vfs};
 use tracing::warn;
 
 use crate::{
-    Error, animation, directory,
-    pak::{self, Pak},
+    Error,
     pattern::{Event, Pattern, Volume},
+    timeline,
 };
 
 /// Tracks the player gets in each key mode, as lanes from left to right. The other tracks play by themselves.
@@ -26,138 +27,119 @@ const KEY_MODES: [&[usize]; 5] = [
 ];
 const DIFFICULTIES: [&str; 4] = ["NM", "HD", "MX", "SC"];
 
-/// Sound files read so far, by lower-case path. The patterns of a song share most of them.
-type SoundFiles = HashMap<Vec<u8>, Arc<[u8]>>;
-
-/// What a chart needs besides its pattern.
-#[derive(Default)]
-struct Media {
-    samples: HashMap<SampleId, Arc<[u8]>>,
-    background: Option<Arc<Animation>>,
+/// The parts of a pattern file's name, `<song>_org_<difficulty>_<key mode>key.pt`. The game does not offer patterns with other names.
+struct PatternName<'a> {
+    song: &'a str,
+    /// Indices into `KEY_MODES` and `DIFFICULTIES`.
+    key_mode: usize,
+    difficulty: usize,
 }
 
-pub fn load(pak: &Pak) -> Result<Vec<Chart>, Error> {
-    let mut sound_files = SoundFiles::new();
-    // Neither the key mode nor the difficulty makes a difference to them.
-    let mut backgrounds = HashMap::new();
+impl<'a> PatternName<'a> {
+    fn parse(path: &'a FilePath) -> Option<Self> {
+        let name = path.file_name();
+        let lowercase_name = name.to_ascii_lowercase();
+        let mut kinds = (0..KEY_MODES.len()).flat_map(|key_mode| (0..DIFFICULTIES.len()).map(move |difficulty| (key_mode, difficulty)));
 
-    convert_patterns(pak, |file, pattern| {
-        let background = backgrounds.entry(file.background_path()).or_insert_with_key(|path| {
-            let background = animation::load(pak, path)
-                .inspect_err(|error| warn!("{} is left out: {error}", String::from_utf8_lossy(path)))
-                .ok()
-                .flatten();
-            background.map(Arc::new)
-        });
+        kinds.find_map(|(key_mode, difficulty)| {
+            let suffix = format!("_org_{}_{}key.pt", DIFFICULTIES[difficulty], KEY_MODES[key_mode].len()).to_ascii_lowercase();
+            let song = lowercase_name.strip_suffix(&suffix)?.len();
 
-        Ok(Media {
-            samples: read_sounds(pak, file.directory, pattern, &mut sound_files)?,
-            background: background.clone(),
-        })
-    })
-}
-
-/// Describes the charts of a pak that has nothing but patterns.
-pub fn scan(pak: &Pak) -> Result<Vec<ChartInfo>, Error> {
-    let charts = convert_patterns(pak, |_, _| Ok(Media::default()))?;
-
-    Ok(charts.iter().map(Chart::info).collect())
-}
-
-/// The file `<song>_org_<difficulty>_<key mode>key.pt` of a playable pattern.
-pub struct PatternFile<'a> {
-    lanes: &'static [usize],
-    difficulty: &'static str,
-    /// In lower case.
-    directory: &'a [u8],
-    song: &'a [u8],
-    entry: &'a pak::Entry,
-}
-
-/// The patterns of the charts that `load` returns, in the same order.
-pub fn pattern_files(pak: &Pak) -> impl Iterator<Item = PatternFile<'_>> {
-    let kinds = KEY_MODES.iter().flat_map(|lanes| DIFFICULTIES.map(|difficulty| (*lanes, difficulty)));
-
-    kinds.flat_map(|(lanes, difficulty)| {
-        let suffix = format!("_org_{difficulty}_{}key.pt", lanes.len()).to_ascii_lowercase();
-        pak.entries().filter_map(move |(path, entry)| {
-            let directory = directory(path);
-            let song = path.strip_suffix(suffix.as_bytes())?.len();
-            Some(PatternFile {
-                lanes,
+            Some(Self {
+                song: &name[..song],
+                key_mode,
                 difficulty,
-                directory,
-                song: &entry.path[directory.len()..song],
-                entry,
             })
         })
-    })
-}
-
-impl PatternFile<'_> {
-    pub fn loading_scene_path(&self) -> Vec<u8> {
-        self.timeline_path(&[self.difficulty.as_bytes(), b"_loading"].concat())
-    }
-
-    fn background_path(&self) -> Vec<u8> {
-        self.timeline_path(&[self.song, b"_org"].concat())
-    }
-
-    /// Timelines are in the directory `BGA` next to the one of the patterns and the sounds.
-    fn timeline_path(&self, name: &[u8]) -> Vec<u8> {
-        let parent = directory(&self.directory[..self.directory.len().saturating_sub(1)]);
-
-        [parent, b"bga\\", name, b".vcq"].concat().to_ascii_lowercase()
     }
 }
 
-fn convert_patterns(pak: &Pak, mut read_media: impl FnMut(&PatternFile, &Pattern) -> Result<Media, Error>) -> Result<Vec<Chart>, Error> {
-    let mut charts = Vec::new();
-    for file in pattern_files(pak) {
-        let pattern = Pattern::parse(&file.entry.read()?)?;
-        let Media { samples, background } = read_media(&file, &pattern)?;
-        let Arrangement { notes, bgm, timing } = arrange(&pattern, file.lanes, &samples);
+/// Whether `load` takes the file at `path`.
+pub fn is_pattern_file(path: &FilePath) -> bool {
+    PatternName::parse(path).is_some()
+}
 
-        charts.push(Chart {
-            title: String::from_utf8_lossy(file.song).into_owned(),
-            artist: String::new(),
-            name: format!("{}KEY {}", file.lanes.len(), file.difficulty),
-            level: None,
-            lane_count: file.lanes.len() as u8,
-            timing,
-            notes,
-            bgm,
-            bar_lines: pattern.bar_lines,
-            samples,
-            background,
-        });
+/// The files that `load` takes, by key mode and then from easy to hard.
+pub fn pattern_files(files: &Vfs) -> Vec<FilePath> {
+    let names = files.paths().filter_map(|path| Some((path, PatternName::parse(path)?)));
+    let mut patterns: Vec<_> = names.map(|(path, name)| (name.key_mode, name.difficulty, path.clone())).collect();
+    patterns.sort();
+
+    patterns.into_iter().map(|(_, _, path)| path).collect()
+}
+
+/// Loads the pattern at `path` with its sounds and its background.
+pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
+    let name = PatternName::parse(path).ok_or(Error::NotPattern)?;
+    let pattern = Pattern::parse(&files.read(path)?)?;
+    let samples = read_sounds(files, path, &pattern)?;
+    let background_path = timeline_path(path, &format!("{}_org", name.song));
+    let background = timeline::load(files, &background_path)
+        .inspect_err(|error| warn!("{background_path} is left out: {error}"))
+        .ok()
+        .flatten();
+
+    Ok(convert(&name, pattern, samples, background.map(Arc::new)))
+}
+
+/// Describes the chart that `load` returns, without the files the pattern refers to.
+pub fn scan(files: &Vfs, path: &FilePath) -> Result<ChartInfo, Error> {
+    let name = PatternName::parse(path).ok_or(Error::NotPattern)?;
+    let pattern = Pattern::parse(&files.read(path)?)?;
+
+    Ok(convert(&name, pattern, HashMap::new(), None).info())
+}
+
+/// The animation that the game shows, over and over, while it loads the pattern at `path`.
+pub fn loading_scene(files: &Vfs, path: &FilePath) -> Result<Option<Animation>, Error> {
+    let name = PatternName::parse(path).ok_or(Error::NotPattern)?;
+
+    timeline::load(files, &timeline_path(path, &format!("{}_loading", DIFFICULTIES[name.difficulty])))
+}
+
+/// Timelines are in the directory `BGA` next to the one of the patterns and the sounds.
+fn timeline_path(pattern: &FilePath, name: &str) -> FilePath {
+    pattern.directory().sibling(&format!("BGA/{name}.vcq"))
+}
+
+fn convert(name: &PatternName, pattern: Pattern, samples: HashMap<SampleId, Arc<[u8]>>, background: Option<Arc<Animation>>) -> Chart {
+    let lanes = KEY_MODES[name.key_mode];
+    let Arrangement { notes, bgm, timing } = arrange(&pattern, lanes, &samples);
+
+    Chart {
+        title: name.song.into(),
+        artist: String::new(),
+        name: format!("{}KEY {}", lanes.len(), DIFFICULTIES[name.difficulty]),
+        level: None,
+        lane_count: lanes.len() as u8,
+        timing,
+        notes,
+        bgm,
+        bar_lines: pattern.bar_lines,
+        samples,
+        background,
     }
-
-    Ok(charts)
 }
 
 /// Contents of the instruments the pattern plays. A few notes refer to instruments that are not defined, which the game leaves silent.
-fn read_sounds(pak: &Pak, directory: &[u8], pattern: &Pattern, files: &mut SoundFiles) -> Result<HashMap<SampleId, Arc<[u8]>>, Error> {
+fn read_sounds(files: &Vfs, path: &FilePath, pattern: &Pattern) -> Result<HashMap<SampleId, Arc<[u8]>>, Error> {
     let mut samples = HashMap::new();
+    // Several instruments may be the same file.
+    let mut contents: BTreeMap<FilePath, Arc<[u8]>> = BTreeMap::new();
     for (_, event) in pattern.tracks.iter().flatten() {
         let Event::Note(note) = event else { continue };
         let Some(file_name) = pattern.instruments.get(&note.instrument) else {
             continue;
         };
-        let Entry::Vacant(sample) = samples.entry(sample_id(note.instrument)) else {
+        let hash_map::Entry::Vacant(sample) = samples.entry(sample_id(note.instrument)) else {
             continue;
         };
 
-        let path = [directory, &file_name.to_ascii_lowercase()].concat();
-        let content = match files.get(&path) {
-            Some(content) => content.clone(),
-            None => {
-                let entry = pak
-                    .entry(&path)
-                    .ok_or_else(|| Error::MissingFile(String::from_utf8_lossy(&path).into_owned()))?;
-                let content: Arc<[u8]> = entry.read()?.into();
-                files.insert(path, content.clone());
-                content
+        let content = match contents.entry(path.sibling(file_name)) {
+            btree_map::Entry::Occupied(content) => content.get().clone(),
+            btree_map::Entry::Vacant(content) => {
+                let read = files.read(content.key())?;
+                content.insert(read).clone()
             }
         };
         sample.insert(content);

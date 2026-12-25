@@ -1,6 +1,6 @@
 //! What the page shows of a song while it is loaded. The browser has fonts for titles in any language, unlike the game on its canvas.
 
-use js_sys::Error;
+use js_sys::{Array, Error, Uint8Array};
 use ryg_chart::ChartInfo;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -25,10 +25,12 @@ pub fn hide() {
     element::<HtmlImageElement>("picture").set_src("");
 }
 
-/// Shows an image file, once the browser has decoded it.
-pub async fn show_picture(file: &Blob) {
+/// Shows the image file with the given contents, once the browser has decoded it.
+pub async fn show_picture(contents: &[u8]) {
+    let contents = Array::of1(&Uint8Array::from(contents));
+    let file = Blob::new_with_u8_array_sequence(&contents).expect("bytes make a blob");
     let picture = element::<HtmlImageElement>("picture");
-    let url = Url::create_object_url_with_blob(file).expect("a blob has a URL");
+    let url = Url::create_object_url_with_blob(&file).expect("a blob has a URL");
     picture.set_src(&url);
     let decoded = JsFuture::from(picture.decode()).await;
     Url::revoke_object_url(&url).expect("revoking does not throw");

@@ -23,6 +23,7 @@ use futures_util::{
 };
 use js_sys::{Array, Date, Error};
 use ryg_app::{Game, ListInput, ListedChart, Snapshot, Songs};
+use ryg_vfs::FilePath;
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Document, DragEvent, Event, File, HtmlElement, HtmlFieldSetElement, HtmlInputElement, KeyboardEvent, MouseEvent};
@@ -55,7 +56,7 @@ struct Library {
     files: RefCell<Rc<PickedFiles>>,
     songs: RefCell<Songs>,
     /// Paths of the files that are still to be scanned.
-    to_scan: RefCell<VecDeque<String>>,
+    to_scan: RefCell<VecDeque<FilePath>>,
 }
 
 #[wasm_bindgen(start)]
@@ -188,7 +189,7 @@ async fn scan(page: Rc<Page>) {
             match infos {
                 Ok(infos) => {
                     let infos = infos.into_iter().enumerate();
-                    charts.extend(infos.map(|(index, info)| ListedChart::new(PathBuf::from(&path), index, info)));
+                    charts.extend(infos.map(|(index, info)| ListedChart::new(PathBuf::from(path.as_str()), index, info)));
                 }
                 Err(error) => tracing::warn!("{path} is left out: {error:#}"),
             }
@@ -230,7 +231,7 @@ async fn play(page: Rc<Page>) {
     loading::show(&info);
 
     let files = library.files.borrow().clone();
-    let path = file.to_string_lossy();
+    let path = FilePath::from(&*file.to_string_lossy());
     let (load, handle) = future::abortable(prepare(&files, &path, index));
     page.loading.replace(Some(handle));
     let result = load.await;
@@ -248,7 +249,7 @@ async fn play(page: Rc<Page>) {
     enable_controls(&page);
 }
 
-async fn prepare(files: &PickedFiles, path: &str, index: usize) -> anyhow::Result<Game> {
+async fn prepare(files: &PickedFiles, path: &FilePath, index: usize) -> anyhow::Result<Game> {
     let soundfont = match element::<HtmlInputElement>("soundfont").files().and_then(|files| files.get(0)) {
         Some(file) => Some(files::read(&file).await?.into()),
         None => None,

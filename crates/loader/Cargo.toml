@@ -13,4 +13,10 @@ ryg-bms = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-dmtr = { workspace = true }
 ryg-o2jam = { workspace = true }
+ryg-pak = { workspace = true }
+ryg-vfs = { workspace = true }
 ryg-vos = { workspace = true }
+
+[dev-dependencies]
+crc32fast = { workspace = true }
+encoding_rs = { workspace = true }

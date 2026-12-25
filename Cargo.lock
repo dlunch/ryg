@@ -4849,6 +4849,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "ryg-chart",
+ "ryg-vfs",
  "thiserror 2.0.24",
 ]
 
@@ -4871,6 +4872,7 @@ dependencies = [
  "ryg-app",
  "ryg-chart",
  "ryg-loader",
+ "ryg-vfs",
  "tokio",
  "tracing",
 ]
@@ -4880,12 +4882,13 @@ name = "ryg-dmtr"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "encoding_rs",
  "glam",
  "image",
- "lzokay-native",
  "rand_mt",
  "ryg-animation",
  "ryg-chart",
+ "ryg-vfs",
  "thiserror 2.0.24",
  "tracing",
  "zerocopy",
@@ -4895,11 +4898,15 @@ dependencies = [
 name = "ryg-loader"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
+ "encoding_rs",
  "ryg-animation",
  "ryg-bms",
  "ryg-chart",
  "ryg-dmtr",
  "ryg-o2jam",
+ "ryg-pak",
+ "ryg-vfs",
  "ryg-vos",
  "thiserror 2.0.24",
  "walkdir",
@@ -4911,6 +4918,19 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "ryg-chart",
+ "ryg-vfs",
+ "thiserror 2.0.24",
+ "zerocopy",
+]
+
+[[package]]
+name = "ryg-pak"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "encoding_rs",
+ "lzokay-native",
+ "ryg-vfs",
  "thiserror 2.0.24",
  "zerocopy",
 ]
@@ -4933,12 +4953,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryg-vfs"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "ryg-vos"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "midly",
  "ryg-chart",
+ "ryg-vfs",
  "thiserror 2.0.24",
  "zerocopy",
 ]
@@ -4954,6 +4982,7 @@ dependencies = [
  "ryg-app",
  "ryg-chart",
  "ryg-loader",
+ "ryg-vfs",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",

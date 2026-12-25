@@ -3,16 +3,20 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Termination,
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     thread,
 };
 
 use anyhow::{Context, bail};
 use clap::Parser;
 use futures_util::{StreamExt, TryStreamExt, stream};
-use ryg_app::{Cover, Library, ListedChart};
+use ryg_app::{Library, ListedChart};
 use ryg_chart::{Chart, ChartInfo};
-use ryg_loader::Picture;
+use ryg_loader::{Cover, Song};
+use ryg_vfs::FilePath;
 use tokio::{
     runtime::{self, Runtime},
     task::spawn_blocking,
@@ -138,17 +142,15 @@ fn find_charts(paths: Vec<PathBuf>) -> io::Result<Receiver<ListedChart>> {
 }
 
 fn scan(file: &Path) -> anyhow::Result<Vec<ChartInfo>> {
-    let (file_name, directory) = split(file)?;
-    let needed = ryg_loader::files_to_scan(&file_name, |name| find_file(&directory, name))?;
-    let files = needed.into_iter().map(|(name, path)| Ok((name, File::open(path)?)));
+    let (name, directory) = split(file)?;
+    let files = ryg_loader::song_files(&name, file.to_path_buf(), |path| find_file(&directory, path))?;
+    let files = files.into_iter().map(|(path, file)| Ok((path, File::open(file)?)));
 
-    Ok(ryg_loader::scan(&file_name, File::open(file)?, files.collect::<io::Result<_>>()?)?)
+    Ok(Song::open_to_scan(files.collect::<io::Result<_>>()?)?.infos()?)
 }
 
 fn load_chart(file: &Path, index: usize, show: &dyn Fn(Cover)) -> anyhow::Result<Chart> {
-    let charts = file_runtime()?.block_on(load_charts(file, index, show))?;
-
-    charts.into_iter().nth(index).context("the file has changed since it was scanned")
+    file_runtime()?.block_on(load(file, index, show))
 }
 
 /// The name of a chart file, and the directory of the files it needs.
@@ -160,49 +162,44 @@ fn split(file: &Path) -> anyhow::Result<(String, PathBuf)> {
     Ok((file_name, directory))
 }
 
-/// Shows the cover for the chart with an index.
-async fn load_charts(file: &Path, index: usize, show: &dyn Fn(Cover)) -> anyhow::Result<Vec<Chart>> {
-    let data = read(file).await?;
-    let (file_name, directory) = split(file)?;
-    let find = |name: &str| find_file(&directory, name);
+/// Loads the chart with an index, and shows the cover for it before the files that take long are read.
+async fn load(file: &Path, index: usize, show: &dyn Fn(Cover)) -> anyhow::Result<Chart> {
+    let (name, directory) = split(file)?;
+    let find = |path: &FilePath| find_file(&directory, path);
+    let mut song = Song::open(read_all(ryg_loader::song_files(&name, file.to_path_buf(), find)?).await?)?;
 
-    match read_picture(&file_name, &data, find).await {
-        Ok(Some(picture)) => show(Cover::Picture(picture)),
+    match read_cover(&mut song, index, find).await {
+        Ok(Some(cover)) => show(cover),
         Ok(None) => {}
         Err(error) => tracing::warn!("the picture of the song is left out: {error:#}"),
     }
 
-    let needed = ryg_loader::files_to_load(&file_name, &data, find)?;
-    let reads = stream::iter(needed).map(async |(name, path)| anyhow::Ok((name, read(&path).await?.into())));
-    let files = reads.buffer_unordered(CONCURRENT_READS).try_collect().await?;
+    song.add(read_all(song.chart_files(index, find)?).await?);
 
-    match ryg_loader::loading_scene(&file_name, &data, &files, index) {
-        Ok(Some(scene)) => show(Cover::Scene(scene)),
-        Ok(None) => {}
-        Err(error) => tracing::warn!("the loading scene is left out: {error}"),
-    }
-
-    Ok(ryg_loader::load(&file_name, &data, &files)?)
+    Ok(song.load(index)?)
 }
 
-async fn read_picture(file_name: &str, data: &[u8], find: impl Fn(&str) -> Option<PathBuf>) -> anyhow::Result<Option<Vec<u8>>> {
-    Ok(match ryg_loader::picture(file_name, data, find)? {
-        Some(Picture::Contents(contents)) => Some(contents),
-        Some(Picture::File(path)) => Some(read(&path).await?),
-        None => None,
-    })
+async fn read_cover(song: &mut Song, index: usize, find: impl Fn(&FilePath) -> Option<PathBuf>) -> anyhow::Result<Option<Cover>> {
+    song.add(read_all(song.cover_files(index, find)?).await?);
+
+    Ok(song.cover(index)?)
 }
 
-async fn read(path: &Path) -> anyhow::Result<Vec<u8>> {
-    tokio::fs::read(path).await.with_context(|| format!("cannot read {}", path.display()))
+/// Reads whole files, and keeps their order.
+async fn read_all(files: Vec<(FilePath, PathBuf)>) -> anyhow::Result<Vec<(FilePath, Arc<[u8]>)>> {
+    let reads = stream::iter(files).map(async |(path, file)| {
+        let contents = tokio::fs::read(&file).await.with_context(|| format!("cannot read {}", file.display()))?;
+        anyhow::Ok((path, contents.into()))
+    });
+
+    reads.buffered(CONCURRENT_READS).try_collect().await
 }
 
-/// Finds `name`, a path relative to `directory` as written in a chart. Charts are downloaded content; as each component is
-/// looked up in a directory listing, which has neither `..` nor absolute paths, the names in them cannot lead out of
-/// `directory`.
-fn find_file(directory: &Path, name: &str) -> Option<PathBuf> {
+/// Finds the file with a path relative to `directory`. Charts are downloaded content; as each component is looked up in a directory listing, which
+/// has neither `..` nor absolute paths, the names in them cannot lead out of `directory`.
+fn find_file(directory: &Path, file: &FilePath) -> Option<PathBuf> {
     let mut path = directory.to_path_buf();
-    for component in ryg_loader::path_components(name) {
+    for component in file.components() {
         let entry = fs::read_dir(&path)
             .ok()?
             .filter_map(Result::ok)
@@ -226,8 +223,8 @@ mod tests {
         fs::write(root.join("secret.wav"), "secret").unwrap();
         let absolute = root.join("secret.wav");
 
-        let found = find_file(&song, "sounds\\kick.wav");
-        let refused = ["../secret.wav", absolute.to_str().unwrap()].map(|name| find_file(&song, name));
+        let found = find_file(&song, &"sounds\\kick.wav".into());
+        let refused = ["../secret.wav", absolute.to_str().unwrap()].map(|name| find_file(&song, &name.into()));
         fs::remove_dir_all(&root).unwrap();
 
         assert_eq!(found, Some(song.join("Sounds/Kick.WAV")));

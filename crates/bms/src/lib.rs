@@ -7,11 +7,11 @@ mod title;
 
 use std::{
     collections::{BTreeSet, HashMap},
-    path::Path,
     sync::Arc,
 };
 
 use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, SampleId, Sound, Timing, VoiceId};
+use ryg_vfs::{FilePath, Vfs};
 
 use self::source::{Channel, Object, ObjectId, Source, channel};
 
@@ -52,8 +52,8 @@ pub enum Error {
     NoObjects,
     #[error("long notes in the #LNTYPE 2 notation are not supported")]
     UnsupportedLongNotes,
-    #[error("{0} is missing")]
-    MissingPicture(String),
+    #[error(transparent)]
+    File(#[from] ryg_vfs::Error),
 }
 
 /// A note of one key, before its lane is known.
@@ -63,35 +63,30 @@ struct KeyNote {
     id: ObjectId,
 }
 
-/// The sound files of the chart in `data`, by name. `find` looks up a file by its path relative to the chart.
-pub fn sound_files<T>(data: &[u8], find: impl Fn(&str) -> Option<T>) -> HashMap<String, T> {
-    let text = encoding::decode(data);
+/// The files that `load` reads besides the chart at `path`. Of the paths of each, in order, the first one that exists is the file.
+pub fn sound_files(files: &Vfs, path: &FilePath) -> Result<Vec<Vec<FilePath>>, Error> {
+    let data = files.read(path)?;
+    let text = encoding::decode(&data);
     let source = Source::parse(&control_flow::resolve(&text));
 
-    source
-        .wavs
-        .values()
-        .filter_map(|name| find_file(name, &AUDIO_EXTENSIONS, &find))
-        .collect()
+    Ok(source.wavs.values().map(|name| alternatives(path, name, &AUDIO_EXTENSIONS)).collect())
 }
 
-/// The image file to show while the chart in `data` is loaded, if it names one. `find` is that of `sound_files`.
-pub fn stage_file<T>(data: &[u8], find: impl Fn(&str) -> Option<T>) -> Result<Option<T>, Error> {
-    let text = encoding::decode(data);
+/// The image file to show while the chart at `path` is loaded, if it names one, as paths like those of `sound_files`.
+pub fn stage_file(files: &Vfs, path: &FilePath) -> Result<Option<Vec<FilePath>>, Error> {
+    let data = files.read(path)?;
+    let text = encoding::decode(&data);
     let name = Source::parse(&control_flow::resolve(&text)).stage_file;
-    if name.is_empty() {
-        return Ok(None);
-    }
-    let (_, file) = find_file(name, &IMAGE_EXTENSIONS, find).ok_or_else(|| Error::MissingPicture(name.into()))?;
 
-    Ok(Some(file))
+    Ok((!name.is_empty()).then(|| alternatives(path, name, &IMAGE_EXTENSIONS)))
 }
 
-/// Loads the chart in `data`. `files` has the contents of its `sound_files`.
+/// Loads the chart at `path`.
 ///
 /// Sounds without a file are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
-pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart>, Error> {
-    let text = encoding::decode(data);
+pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
+    let data = files.read(path)?;
+    let text = encoding::decode(&data);
     let source = Source::parse(&control_flow::resolve(&text));
     if source.measures.is_empty() {
         return Err(Error::NoObjects);
@@ -101,7 +96,7 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
         .wavs
         .iter()
         .filter_map(|(id, name)| {
-            let (_, content) = find_file(name, &AUDIO_EXTENSIONS, |name| files.get(name).cloned())?;
+            let content = files.read_any(&alternatives(path, name, &AUDIO_EXTENSIONS)).ok()?;
             Some((SampleId::from(*id), content))
         })
         .collect();
@@ -166,7 +161,7 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
         _ => "",
     };
 
-    Ok(vec![Chart {
+    Ok(Chart {
         title: title.into(),
         artist: source.artist.into(),
         name: [chart_title, difficulty, source.play_level]
@@ -182,7 +177,7 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
         bar_lines: source.measures,
         samples,
         background: None,
-    }])
+    })
 }
 
 fn timing(source: &Source) -> Timing {
@@ -272,17 +267,10 @@ fn key_notes(source: &Source, background: &mut Vec<Object>) -> Result<Vec<(Chann
     Ok(result)
 }
 
-/// The first file `find` has of those that may hold what is called `name` in a chart, with the name it was found by. It may have any of the
-/// `extensions` instead of its own.
-fn find_file<T>(name: &str, extensions: &[&str], find: impl Fn(&str) -> Option<T>) -> Option<(String, T)> {
-    let name = name.replace('\\', "/");
-    let alternatives: Vec<_> = extensions
-        .iter()
-        .map(|extension| Path::new(&name).with_extension(extension).to_string_lossy().into_owned())
-        .collect();
+/// The paths of the files that may hold what is called `name` in the chart at `path`: any of the `extensions` may be there instead of its own.
+fn alternatives(path: &FilePath, name: &str, extensions: &[&str]) -> Vec<FilePath> {
+    let named = path.sibling(name);
+    let converted: Vec<_> = extensions.iter().map(|extension| named.with_extension(extension)).collect();
 
-    [name]
-        .into_iter()
-        .chain(alternatives)
-        .find_map(|candidate| find(&candidate).map(|file| (candidate, file)))
+    [vec![named], converted].concat()
 }

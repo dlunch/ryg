@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use ryg_chart::{Beat, BgmAction, Chart, MidiMessage, Sound};
-use ryg_vos::load;
+use ryg_vfs::Vfs;
+use ryg_vos::Error;
 
 const TITLE: &str = "노래";
 
@@ -140,10 +143,10 @@ fn can(version: &[u8; 6], title: &[u8], arrays: &[(u32, &[TestNote])], silent: &
     file
 }
 
-fn load_one(file: &[u8]) -> Chart {
-    let mut charts = load(file).unwrap();
-    assert_eq!(charts.len(), 1);
-    charts.remove(0)
+fn load(file: &[u8]) -> Result<Chart, Error> {
+    let mut files = Vfs::default();
+    files.insert("song.vos".into(), Arc::<[u8]>::from(file));
+    ryg_vos::load(&files, &"song.vos".into())
 }
 
 fn midi_note(sound: Sound) -> TestSound {
@@ -202,7 +205,7 @@ fn loads_segmented_container() {
             hold: false,
         },
     ];
-    let chart = load_one(&segmented(&[(5, MELODY), (0x8000_0000, DRUMS)], &playable));
+    let chart = load(&segmented(&[(5, MELODY), (0x8000_0000, DRUMS)], &playable)).unwrap();
 
     assert_eq!(
         (&*chart.title, &*chart.artist, &*chart.name, chart.lane_count),
@@ -235,7 +238,7 @@ fn loads_can_container() {
     for version in [b"VOS006", b"VOS008", b"VOS009", b"VOS022"] {
         // The title is cut off in the middle of a character.
         let title = &encoding_rs::EUC_KR.encode("노래방").0[..5];
-        let chart = load_one(&can(version, title, &[(5, MELODY), (0x80, DRUMS)], &[], &playable));
+        let chart = load(&can(version, title, &[(5, MELODY), (0x80, DRUMS)], &[], &playable)).unwrap();
 
         assert_eq!(
             (&*chart.title, &*chart.artist, &*chart.name, chart.lane_count),
@@ -263,7 +266,7 @@ fn loads_notes_without_sound_and_repeated_assignments() {
         lane: 3,
         hold: false,
     };
-    let chart = load_one(&can(b"VOS022", b"", &[(5, MELODY)], &[0, 1152], &[melody(), melody(), silent]));
+    let chart = load(&can(b"VOS022", b"", &[(5, MELODY)], &[0, 1152], &[melody(), melody(), silent])).unwrap();
 
     let notes = chart.notes.iter().map(|note| (note.lane, note.beat.0, note.sound.is_some()));
     assert_eq!(notes.collect::<Vec<_>>(), [(1, 0.0, true), (3, 1.5, false)]);
@@ -271,7 +274,7 @@ fn loads_notes_without_sound_and_repeated_assignments() {
 
 #[test]
 fn reads_timing_and_channel_state_from_midi_file() {
-    let chart = load_one(&segmented(&[(5, MELODY), (0x8000_0000, DRUMS)], &[]));
+    let chart = load(&segmented(&[(5, MELODY), (0x8000_0000, DRUMS)], &[])).unwrap();
 
     assert_eq!([4.0, 6.0].map(|beat| chart.timing.time_at(Beat(beat))), [2.0, 2.5]);
     assert_eq!(chart.bar_lines, [0.0, 4.0, 6.0, 9.0].map(Beat));
@@ -295,7 +298,7 @@ fn reads_timing_and_channel_state_from_midi_file() {
 #[test]
 fn selects_instruments_the_midi_file_lacks() {
     let bass: &[TestNote] = &[(1536, 96, 1, 40, 100)];
-    let chart = load_one(&can(b"VOS022", b"", &[(5, MELODY), (33, bass), (30, MELODY), (0x80, DRUMS)], &[], &[]));
+    let chart = load(&can(b"VOS022", b"", &[(5, MELODY), (33, bass), (30, MELODY), (0x80, DRUMS)], &[], &[])).unwrap();
 
     // Channel 0 has program 5 in the MIDI file.
     assert_eq!(programs(&chart), [(0.0, 0, 5), (0.0, 0, 30), (2.0, 1, 33)]);
@@ -305,7 +308,7 @@ fn selects_instruments_the_midi_file_lacks() {
 fn decodes_gbk_when_the_text_is_not_korean() {
     let title = encoding_rs::GBK.encode("魔法少女達の百年祭").0;
 
-    assert_eq!(load_one(&can(b"VOS022", &title, &[], &[], &[])).title, "魔法少女達の百年祭");
+    assert_eq!(load(&can(b"VOS022", &title, &[], &[], &[])).unwrap().title, "魔法少女達の百年祭");
 }
 
 #[test]
@@ -341,10 +344,11 @@ fn plays_unhittable_notes_as_background() {
     };
     // A hold from beat 0 to 2, a note at its start, one inside it and one at its end.
     let stacked: &[TestNote] = &[(0, 1536, 0, 60, 100), (0, 96, 0, 61, 100), (768, 96, 0, 62, 100), (1536, 96, 0, 63, 100)];
-    let chart = load_one(&segmented(
+    let chart = load(&segmented(
         &[(5, stacked)],
         &[playable(0, true), playable(1, false), playable(2, false), playable(3, false)],
-    ));
+    ))
+    .unwrap();
 
     assert_eq!(
         notes(&chart),

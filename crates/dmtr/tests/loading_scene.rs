@@ -1,13 +1,11 @@
-use std::{collections::HashMap, io::Cursor, iter};
+use std::{io::Cursor, iter, sync::Arc};
 
+use encoding_rs::EUC_KR;
 use glam::{Vec2, Vec4};
 use image::{ExtendedColorType, ImageEncoder, codecs::bmp::BmpEncoder};
 use ryg_animation::{Animation, Blend, Factor, Filter, ImageId};
 use ryg_dmtr::{Error, loading_scene};
-
-mod pak;
-
-use pak::pak;
+use ryg_vfs::Vfs;
 
 /// A cue of each channel: the start in 1/60 s, the kind and the name of a clip.
 fn timeline(cues: &[(i32, u32, &str)]) -> Vec<u8> {
@@ -28,7 +26,8 @@ fn timeline(cues: &[(i32, u32, &str)]) -> Vec<u8> {
 fn padded(name: &str) -> [u8; 128] {
     // What follows the end of the name is garbage in many files.
     let mut field = [b'x'; 128];
-    field[..name.len()].copy_from_slice(name.as_bytes());
+    let (name, ..) = EUC_KR.encode(name);
+    field[..name.len()].copy_from_slice(&name);
     field[name.len()] = 0;
     field
 }
@@ -135,13 +134,14 @@ fn bmp(width: u32, height: u32) -> Vec<u8> {
     file
 }
 
-/// The scene of a pak with the given files in its directory `BGA`, for its only chart, which is in the difficulty HD.
-fn load(files: &[(&str, &[u8])]) -> Result<Option<Animation>, Error> {
-    let paths: Vec<_> = files.iter().map(|(name, _)| format!("Song\\Test\\BGA\\{name}")).collect();
-    let mut entries = vec![("Song\\Test\\SND\\test_org_hd_4key.pt", &b"only the name is read"[..])];
-    entries.extend(iter::zip(&paths, files).map(|(path, (_, content))| (path.as_str(), *content)));
+/// The scene of a song with the given files in its directory `BGA`, for a pattern in the difficulty HD.
+fn load(contents: &[(&str, &[u8])]) -> Result<Option<Animation>, Error> {
+    let mut files = Vfs::default();
+    for (name, content) in contents {
+        files.insert(format!("Song\\Test\\BGA\\{name}").as_str().into(), Arc::<[u8]>::from(*content));
+    }
 
-    loading_scene("Song_test.pak", &pak(&entries), &HashMap::new(), 0)
+    loading_scene(&files, &"Song\\Test\\SND\\test_org_hd_4key.pt".into())
 }
 
 const WHOLE: [i16; 4] = [-1; 4];
@@ -170,13 +170,13 @@ fn reads_the_scene_of_the_difficulty() {
     let end = Key { frame: 40, ..VALUES };
     let scene = clip(&[
         (&[], &[gray]),
-        (&[("Wide.BMP", WHOLE, 1), ("square", [16, 0, 32, 8], 0)], &[tinted, moving, end]),
+        (&[("밴드1.BMP", WHOLE, 1), ("square", [16, 0, 32, 8], 0)], &[tinted, moving, end]),
     ]);
     let animation = load(&[
         ("NM_Loading.vcq", b"of the other difficulty"),
         ("HD_Loading.VCQ", &timeline(&[(30, 2, "scene.xyz")])),
         ("Scene.vce", &scene),
-        ("wide.bmp", &bmp(100, 50)),
+        ("밴드1.bmp", &bmp(100, 50)),
         ("Square.bmp", &bmp(32, 32)),
     ])
     .unwrap()

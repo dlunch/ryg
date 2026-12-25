@@ -18,6 +18,7 @@ tracing = { workspace = true }
 ryg-app = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-loader = { workspace = true }
+ryg-vfs = { workspace = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = { workspace = true }

@@ -1,11 +1,8 @@
-use std::{collections::HashMap, io::Cursor, sync::Arc};
+use std::sync::Arc;
 
-use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound, VoiceId};
-use ryg_dmtr::{Error, load, other_paks, scan};
-
-mod pak;
-
-use pak::{ENTRY_HEADER_SIZE, FIRST_ENTRY, pak};
+use ryg_chart::{Beat, BgmAction, Chart, Sound, VoiceId};
+use ryg_dmtr::{Error, load, pattern_files, scan};
+use ryg_vfs::Vfs;
 
 fn event(tick: u32, kind: u8, payload: [u8; 6]) -> Vec<u8> {
     [&tick.to_le_bytes()[..], &[kind], &payload].concat()
@@ -56,22 +53,24 @@ fn pattern(events: &[(usize, Vec<u8>)]) -> Vec<u8> {
 const KICK: &[u8] = b"contents of kick.ogg";
 const SNARE: &[u8] = b"contents of snare.ogg";
 
-/// Opens the first of `files` with the others next to it.
-fn load_files(files: &[(&str, &[u8])]) -> Result<Vec<Chart>, Error> {
-    let ((opened, content), others) = files.split_first().unwrap();
-    let files = other_paks(opened, |name| {
-        assert!(!name.eq_ignore_ascii_case(opened), "{name} is already open");
-        let file = others.iter().find(|(other, _)| name.eq_ignore_ascii_case(other));
-        file.map(|(_, content)| (*content).into())
-    });
-
-    load(opened, content, &files)
+fn directory(contents: &[(&str, &[u8])]) -> Vfs {
+    let mut files = Vfs::default();
+    for (path, content) in contents {
+        files.insert((*path).into(), Arc::<[u8]>::from(*content));
+    }
+    files
 }
 
-/// Loads a pak with the given patterns and both sounds.
+/// Loads all patterns among the given files.
+fn load_files(contents: &[(&str, &[u8])]) -> Result<Vec<Chart>, Error> {
+    let files = directory(contents);
+    pattern_files(&files).iter().map(|path| load(&files, path)).collect()
+}
+
+/// Loads patterns that are next to both sounds.
 fn load_patterns(patterns: &[(&str, &[u8])]) -> Vec<Chart> {
     let sounds = [("Song\\test\\SND\\kick.OGG", KICK), ("Song\\test\\SND\\Snare.ogg", SNARE)];
-    load_files(&[("Song_test.pak", &pak(&[patterns, &sounds].concat()))]).unwrap()
+    load_files(&[patterns, &sounds].concat()).unwrap()
 }
 
 /// `(content, volume, pan)`.
@@ -224,98 +223,30 @@ fn gives_each_track_a_voice() {
 }
 
 #[test]
-fn merges_patches_from_any_pak_of_the_song() {
-    let old = pattern(&[(3, note(0, 1, 127, 64, 6))]);
-    let new = pattern(&[(3, note(0, 1, 127, 64, 6)), (4, note(48, 2, 127, 64, 6))]);
-    let base = pak(&[
-        ("Song\\test\\SND\\test_ORG_NM_4KEY.pt", &old),
-        ("Song\\test\\SND\\test_ORG_HD_4KEY.pt", &old),
-        ("Song\\test\\SND\\kick.ogg", KICK),
-        ("Song\\test\\SND\\snare.ogg", b"replaced by the second patch"),
-    ]);
-    let first = pak(&[("song\\TEST\\snd\\test_org_nm_4key.pt", &new), ("Song\\test\\SND\\snare.ogg", KICK)]);
-    let second = pak(&[("Song\\test\\SND\\snare.ogg", SNARE)]);
-    let unrelated = b"not reached, as the third patch is missing";
-    let mut files: [(&str, &[u8]); 4] = [
-        ("SONG_test.PAK", &base),
-        ("Song_test_0001.pak", &first),
-        ("Song_test_0002.pak", &second),
-        ("Song_test_0004.pak", unrelated),
-    ];
-
-    for opened in 0..3 {
-        files.swap(0, opened);
-        let charts = load_files(&files).unwrap();
-        files.swap(0, opened);
-
-        let notes: Vec<_> = charts.iter().map(|chart| (chart.name.as_str(), placed(chart).len())).collect();
-        assert_eq!(notes, [("4KEY NM", 2), ("4KEY HD", 1)]);
-        assert_eq!(heard(&charts[0], charts[0].notes[1].sound.unwrap()).0, SNARE);
-    }
-
-    let without_base = load_files(&[files[1]]);
-    assert!(matches!(without_base, Err(Error::MissingPak(name)) if name == "Song_test.pak"));
-}
-
-#[test]
-fn charts_of_a_song_share_its_background() {
+fn loads_the_background_of_the_song() {
     let pattern = pattern(&[]);
     let timeline = [&b"VCQF\x00\x02\x00\x00"[..], &[0; 80]].concat();
-    let load = |timeline: &[u8]| {
-        load_patterns(&[
+    let has_background = |timeline: &[u8]| {
+        let charts = load_files(&[
             ("Song\\test\\SND\\Test_ORG_NM_4KEY.pt", &pattern),
             ("Song\\test\\SND\\test_ORG_HD_8KEY.pt", &pattern),
             ("Song\\test\\BGA\\Test_Org.vcq", timeline),
-        ])
+        ]);
+        charts.unwrap().iter().map(|chart| chart.background.is_some()).collect::<Vec<_>>()
     };
 
-    let charts = load(&timeline);
-    let backgrounds: Vec<_> = charts.iter().map(|chart| chart.background.as_ref().unwrap()).collect();
-    assert!(Arc::ptr_eq(backgrounds[0], backgrounds[1]));
-    assert!(load(&timeline[..87]).iter().all(|chart| chart.background.is_none()));
+    assert_eq!(has_background(&timeline), [true, true]);
+    assert_eq!(has_background(&timeline[..87]), [false, false]);
 }
 
 #[test]
-fn scans_what_a_song_list_shows_without_the_sounds() {
-    let old = pattern(&[(3, note(0, 1, 127, 64, 6))]);
-    let new = pattern(&[(3, note(0, 1, 127, 64, 6)), (3, note(0, 1, 127, 64, 6)), (4, note(48, 1, 127, 64, 6))]);
-    let mut base = pak(&[
-        ("Song\\test\\SND\\test_ORG_NM_4KEY.pt", &old),
-        ("Song\\test\\SND\\Test_ORG_HD_8KEY.pt", &old),
-        ("Song\\test\\SND\\kick.ogg", KICK),
-    ]);
-    let patch = pak(&[("song\\test\\snd\\test_org_nm_4key.pt", &new)]);
+fn scans_without_the_sounds() {
+    let pattern = pattern(&[(3, note(0, 1, 127, 64, 6)), (4, note(48, 1, 127, 64, 6))]);
+    let files = directory(&[("Song\\test\\SND\\Test_ORG_HD_8KEY.pt", &pattern)]);
+    let [path] = &pattern_files(&files)[..] else { panic!("one pattern") };
 
-    let shown = |info: ChartInfo| (info.title, info.name, info.lane_count, info.note_count, info.bpm);
-    let expected = [("test", "4KEY NM", 4, 2), ("Test", "8KEY HD", 8, 1)]
-        .map(|(title, name, lane_count, note_count)| (title.to_owned(), name.to_owned(), lane_count, Some(note_count), 120.0));
-    let loaded = load_files(&[("Song_test.pak", &base), ("Song_test_0001.pak", &patch)]).unwrap();
-    assert_eq!(loaded.iter().map(|chart| shown(chart.info())).collect::<Vec<_>>(), expected);
-
-    // The sound is the last entry, in front of the directory.
-    let sound_end = base.len() - 24;
-    base[sound_end - 10] ^= 1;
-    assert!(matches!(load_files(&[("Song_test.pak", &base)]), Err(Error::Checksum(_))));
-    let files = HashMap::from([("Song_test_0001.pak".to_owned(), Cursor::new(patch.as_slice()))]);
-    let scanned = scan("Song_test.pak", Cursor::new(base.as_slice()), files).unwrap();
-    assert_eq!(scanned.into_iter().map(shown).collect::<Vec<_>>(), expected);
-}
-
-#[test]
-fn reports_unreadable_paks() {
-    let load_pak = |pak: &[u8]| load_files(&[("Song_test.pak", pak)]);
-    let pattern = pattern(&[(3, note(0, 1, 127, 64, 6))]);
-    let silent = pak(&[("Song\\test\\SND\\test_ORG_NM_4KEY.pt", &pattern)]);
-    assert!(matches!(load_pak(&silent), Err(Error::MissingFile(path)) if path == "song\\test\\snd\\kick.ogg"));
-    assert!(matches!(load_pak(b"PK\x03\x04 not a song pak"), Err(Error::NotPak)));
-    for length in 0..silent.len() {
-        assert!(load_pak(&silent[..length]).is_err());
-    }
-
-    let mut damaged = silent.clone();
-    damaged[FIRST_ENTRY + ENTRY_HEADER_SIZE - 1] ^= 1;
-    assert!(matches!(load_pak(&damaged), Err(Error::UnreadableEntry(offset)) if offset == FIRST_ENTRY as u64));
-    let mut damaged = silent;
-    damaged[FIRST_ENTRY + ENTRY_HEADER_SIZE + 100] ^= 1;
-    assert!(matches!(load_pak(&damaged), Err(Error::Checksum(_))));
+    let info = scan(&files, path).unwrap();
+    assert_eq!((info.title.as_str(), info.name.as_str(), info.lane_count), ("Test", "8KEY HD", 8));
+    assert_eq!((info.note_count, info.bpm), (Some(2), 120.0));
+    assert!(matches!(load(&files, path), Err(Error::File(ryg_vfs::Error::Missing(path))) if path.as_str() == "Song/test/SND/Kick.ogg"));
 }

@@ -10,6 +10,7 @@ mod text;
 use std::collections::HashMap;
 
 use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, MidiMessage, Note, Timing, u4};
+use ryg_vfs::{FilePath, Vfs};
 use zerocopy::little_endian::U32;
 
 use self::{midi::Midi, reader::Reader};
@@ -47,14 +48,17 @@ pub enum Error {
     InvalidTempo,
     #[error("invalid time signature {0}/2^{1}")]
     InvalidTimeSignature(u8, u8),
+    #[error(transparent)]
+    File(#[from] ryg_vfs::Error),
 }
 
-/// Loads the single chart of a `.vos` file.
-pub fn load(data: &[u8]) -> Result<Vec<Chart>, Error> {
-    let mut reader = Reader(data);
+/// Loads the chart at `path`.
+pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
+    let data = files.read(path)?;
+    let mut reader = Reader(&data);
     let (score, midi) = match reader.read::<U32>()?.get() {
         2 => can::parse(reader)?,
-        3 => segmented::parse(data, reader)?,
+        3 => segmented::parse(&data, reader)?,
         version => return Err(Error::UnknownContainer(version)),
     };
     let midi = Midi::parse(midi)?;
@@ -103,7 +107,7 @@ pub fn load(data: &[u8]) -> Result<Vec<Chart>, Error> {
     bgm.extend(background);
     bgm.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
 
-    Ok(vec![Chart {
+    Ok(Chart {
         title: score.title,
         artist: score.artist,
         name: format!("Level {}", u16::from(score.level) + 1),
@@ -115,5 +119,5 @@ pub fn load(data: &[u8]) -> Result<Vec<Chart>, Error> {
         bar_lines,
         samples: HashMap::new(),
         background: None,
-    }])
+    })
 }

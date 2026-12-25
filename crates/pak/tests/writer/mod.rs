@@ -1,9 +1,10 @@
-//! Writes song paks.
+//! Writes paks.
 
 #[expect(dead_code)]
 #[path = "../../src/keys.rs"]
 mod keys;
 
+use encoding_rs::EUC_KR;
 use keys::{HEADER_MASK, MODULI, USB_KEY};
 
 const FIRST_KEY: usize = 12;
@@ -39,7 +40,7 @@ fn compress(content: &[u8]) -> Vec<u8> {
     [&run, content, &[0x11, 0, 0]].concat()
 }
 
-/// A song pak with files by path.
+/// A pak with files by path.
 pub fn pak(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut file = vec![0; FIRST_ENTRY];
     for (index, (path, content)) in entries.iter().enumerate() {
@@ -55,7 +56,8 @@ pub fn pak(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut header = [0; ENTRY_HEADER_SIZE];
         header[..4].copy_from_slice(&(data.len() as u32).to_le_bytes());
         header[4..8].copy_from_slice(&(content.len() as u32).to_le_bytes());
-        header[16..][..path.len()].copy_from_slice(path.as_bytes());
+        let (path, ..) = EUC_KR.encode(path);
+        header[16..][..path.len()].copy_from_slice(&path);
         header[144..148].copy_from_slice(&crc32fast::hash(content).to_le_bytes());
         header[152..].copy_from_slice(&(data_offset as u32).to_le_bytes());
         let first_mask = entries.len() - index;

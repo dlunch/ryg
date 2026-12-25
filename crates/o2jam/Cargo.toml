@@ -10,3 +10,4 @@ thiserror = { workspace = true }
 zerocopy = { workspace = true }
 
 ryg-chart = { workspace = true }
+ryg-vfs = { workspace = true }
