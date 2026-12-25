@@ -5,7 +5,7 @@ use crate::Judged;
 pub struct Lane {
     /// Whether the key is down.
     pub is_lit: bool,
-    /// The latest judgment of its notes. That of a key goes when a key goes up, the others stay.
+    /// The latest judgment of its notes. That of a key goes when a key goes down or up after it, the others stay.
     pub judged: Option<Judged>,
 }
 
@@ -20,16 +20,21 @@ impl LaneState {
     pub fn press(&mut self) {
         self.now.is_lit = true;
         self.begun.is_lit = true;
+        self.end_judgment_of_key();
     }
 
     pub fn release(&mut self) {
         self.now.is_lit = false;
-        self.now.judged.take_if(|judged| judged.offset.is_some());
+        self.end_judgment_of_key();
     }
 
     pub fn judge(&mut self, judged: Judged) {
         self.now.judged = Some(judged);
         self.begun.judged = Some(judged);
+    }
+
+    fn end_judgment_of_key(&mut self) {
+        self.now.judged.take_if(|judged| judged.offset.is_some());
     }
 
     /// To be called once per frame.
@@ -75,6 +80,18 @@ mod tests {
         assert_eq!(seen(&mut lane), (false, false));
 
         // Without a note.
+        lane.press();
+        assert_eq!(seen(&mut lane), (true, false));
+    }
+
+    #[test]
+    fn judgment_of_a_release_is_seen_until_the_next_press() {
+        let mut lane = LaneState::default();
+        lane.press();
+        lane.release();
+        lane.judge(judged(Some(0.0)));
+        assert_eq!([seen(&mut lane), seen(&mut lane)], [(true, true), (false, true)]);
+
         lane.press();
         assert_eq!(seen(&mut lane), (true, false));
     }

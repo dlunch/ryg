@@ -17,8 +17,10 @@ use crate::{
     playfield::{BURST_LAYER, FallingNote, JUDGMENT_LINE, LANE_GAP, LANES_BOTTOM, LIGHT_LAYER, NOTE_COLORS, judgment_color, lane_width, lane_x},
 };
 
-/// Seconds in which the burst of a hit fades. That of a key ends earlier when the key goes up.
+/// Seconds in which the burst of a hit fades, or settles while its key stays down.
 const BURST_DURATION: f64 = 0.25;
+/// Share of its brightness that a burst settles to.
+const SETTLED_STRENGTH: f32 = 0.6;
 /// Seconds a miss is shown, longer than a burst as it does not catch the eye by itself.
 const MISS_DURATION: f64 = 0.4;
 
@@ -63,7 +65,7 @@ enum Part {
     KeyBeam,
     /// Fills the lane below the judgment line, where the key is, in the colour of the judgment, else of the note that is held, else in white.
     Key,
-    /// Shines up the lane when a note is hit.
+    /// Shines up the lane when a note is hit, until its key goes up.
     HitBeam,
     /// On the judgment line, for every judgment and while a note is held.
     Line,
@@ -132,6 +134,8 @@ pub fn show(song: Res<Song>, snapshot: Res<Snapshot>, notes: Query<&FallingNote>
 /// `held_color` is there while the lane has a note that is held.
 fn look(part: Part, lane: &Lane, held_color: Option<Color>, time: f64) -> Option<(Vec2, Color)> {
     let key_size = Vec2::new(1.0, JUDGMENT_LINE - LANES_BOTTOM);
+    // While the key that was judged is down. A note that is held has a look of its own after the burst.
+    let settles = lane.is_lit && held_color.is_none() && lane.judged.is_some_and(|judged| judged.offset.is_some());
     let judged = lane.judged.and_then(|judged| {
         let duration = if judged.judgment == Judgment::Miss {
             MISS_DURATION
@@ -139,9 +143,9 @@ fn look(part: Part, lane: &Lane, held_color: Option<Color>, time: f64) -> Option
             BURST_DURATION
         };
         // From 0 to 1.
-        let progress = ((time - judged.time) / duration).max(0.0) as f32;
+        let progress = ((time - judged.time) / duration).clamp(0.0, 1.0) as f32;
 
-        (progress < 1.0).then_some((judged.judgment, progress))
+        (progress < 1.0 || settles).then_some((judged.judgment, progress))
     });
     let Some((judgment, progress)) = judged else {
         if let Some(color) = held_color {
@@ -160,7 +164,8 @@ fn look(part: Part, lane: &Lane, held_color: Option<Color>, time: f64) -> Option
     };
 
     let color = judgment_color(judgment);
-    let strength = 1.0 - progress * progress;
+    let faded = if settles { 1.0 - SETTLED_STRENGTH } else { 1.0 };
+    let strength = 1.0 - faded * progress * progress;
     match (part, burst(judgment)) {
         (Part::KeyBeam, _) => None,
         (Part::Key, _) => Some((key_size, color.with_alpha(0.3 * strength))),
@@ -168,7 +173,7 @@ fn look(part: Part, lane: &Lane, held_color: Option<Color>, time: f64) -> Option
         (Part::Line, Some(burst)) => {
             let core = if judgment == Judgment::Perfect { 0.7 * strength } else { 0.0 };
             Some((
-                Vec2::new(burst.width, burst.thickness * (1.0 + 0.6 * progress)),
+                Vec2::new(burst.width, burst.thickness * (1.0 + 0.9 * progress * (1.0 - progress))),
                 color.mix(&Color::WHITE, core).with_alpha(strength),
             ))
         }
