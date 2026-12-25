@@ -1,0 +1,20 @@
+[package]
+name = "ryg-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cpal = { workspace = true }
+midly = { workspace = true }
+rubato = { workspace = true }
+rustysynth = { workspace = true }
+symphonia = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+web-time = { workspace = true }
+
+ryg-chart = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpal = { workspace = true, features = ["wasm-bindgen"] }
