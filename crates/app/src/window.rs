@@ -33,7 +33,8 @@ use winit::{
 use crate::main_thread::MainThreadTasks;
 use crate::{
     Error, Game, Options, Stage, WINDOW_SIZE, key_bindings,
-    song_list::{self, Library, ListInput, SongList},
+    song_list::{self, Library, SongList},
+    songs::ListInput,
 };
 
 /// Time between frames while the window is hidden. Drawing then may not wait for the display, and would keep a core busy.

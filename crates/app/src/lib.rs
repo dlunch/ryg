@@ -11,6 +11,8 @@ mod result_screen;
 #[cfg(not(target_arch = "wasm32"))]
 mod song_list;
 #[cfg(not(target_arch = "wasm32"))]
+mod songs;
+#[cfg(not(target_arch = "wasm32"))]
 mod window;
 
 use std::sync::{Arc, Mutex};
@@ -31,7 +33,8 @@ use web_time::Instant;
 use crate::key_bindings::Key;
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
-    song_list::{Library, ListedChart},
+    song_list::Library,
+    songs::ListedChart,
     window::{run, run_list},
 };
 

@@ -4746,6 +4746,7 @@ dependencies = [
  "bevy",
  "ryg-audio",
  "ryg-chart",
+ "ryg-loader",
  "ryg-player",
  "ryg-session",
  "thiserror 2.0.24",

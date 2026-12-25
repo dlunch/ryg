@@ -15,8 +15,10 @@ pub use self::timing::{Beat, Timing};
 pub struct Chart {
     pub title: String,
     pub artist: String,
-    /// Distinguishes this chart from the others loaded from the same file, e.g. a difficulty name.
+    /// Distinguishes this chart from the others of the song, e.g. a difficulty name.
     pub name: String,
+    /// How hard it is among the charts of the same song that are in other files. `None` if its place in the file tells.
+    pub level: Option<u32>,
     /// Number of playable lanes; `Note::lane` is below this.
     pub lane_count: u8,
     pub timing: Timing,
@@ -36,6 +38,8 @@ pub struct ChartInfo {
     pub artist: String,
     /// `Chart::name`
     pub name: String,
+    /// `Chart::level`
+    pub level: Option<u32>,
     pub lane_count: u8,
     /// `None` if only reading the whole chart would tell.
     pub note_count: Option<usize>,
@@ -49,6 +53,7 @@ impl Chart {
             title: self.title.clone(),
             artist: self.artist.clone(),
             name: self.name.clone(),
+            level: self.level,
             lane_count: self.lane_count,
             note_count: Some(self.notes.len()),
             bpm: self.timing.initial_bpm(),

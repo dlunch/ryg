@@ -9,6 +9,7 @@ fn chart(timing: Timing, notes: &[(u8, f64, Option<f64>)]) -> Chart {
         title: String::new(),
         artist: String::new(),
         name: String::new(),
+        level: None,
         lane_count: 4,
         timing,
         notes: notes

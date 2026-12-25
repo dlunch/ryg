@@ -4,7 +4,7 @@ use web_time::Instant;
 
 use crate::Game;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::song_list::ListInput;
+use crate::songs::ListInput;
 
 /// What an event calls a physical key.
 #[cfg(not(target_arch = "wasm32"))]
@@ -96,6 +96,8 @@ pub fn for_list(code: &Code, is_repeat: bool) -> Option<ListInput> {
     Some(match code {
         KeyCode::ArrowUp => ListInput::Up,
         KeyCode::ArrowDown => ListInput::Down,
+        KeyCode::ArrowLeft => ListInput::Left,
+        KeyCode::ArrowRight => ListInput::Right,
         KeyCode::PageUp => ListInput::PageUp,
         KeyCode::PageDown => ListInput::PageDown,
         KeyCode::Home => ListInput::First,

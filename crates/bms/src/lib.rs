@@ -3,6 +3,7 @@
 mod control_flow;
 mod encoding;
 mod source;
+mod title;
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -133,7 +134,10 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
         .collect();
     bgm.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
 
+    let full_title = format!("{} {}", source.title, source.subtitle);
+    let (title, chart_title) = title::split(full_title.trim());
     let difficulty = match source.difficulty.parse() {
+        _ if title::has_difficulty(chart_title) => "",
         Ok(1) => "BEGINNER",
         Ok(2) => "NORMAL",
         Ok(3) => "HYPER",
@@ -143,9 +147,14 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
     };
 
     Ok(vec![Chart {
-        title: format!("{} {}", source.title, source.subtitle).trim().into(),
+        title: title.into(),
         artist: source.artist.into(),
-        name: format!("{difficulty} {}", source.play_level).trim().into(),
+        name: [chart_title, difficulty, source.play_level]
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        level: source.play_level.parse().ok(),
         lane_count: lanes.len() as u8,
         timing: timing(&source),
         notes,

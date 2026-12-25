@@ -68,6 +68,42 @@ pub fn find_chart_files(directory: &Path) -> impl Iterator<Item = io::Result<Pat
     })
 }
 
+/// Tells whether charts are of the same song. Sorts by title.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct SongKey {
+    /// In lowercase.
+    title: String,
+    /// The file or the directory that has all charts of the song.
+    path: PathBuf,
+    /// In lowercase. Empty if songs need not be told apart by it.
+    artist: String,
+    /// `f64::to_bits` of the tempo, 0 if songs need not be told apart by it.
+    bpm: u64,
+}
+
+impl SongKey {
+    /// The key of a chart in `file` that `info` describes.
+    pub fn new(file: &Path, info: &ChartInfo) -> Self {
+        let title = info.title.trim().to_lowercase();
+        let format = Format::from_file_name(&file.to_string_lossy());
+        let directory = file.parent().unwrap_or(file);
+        let (path, artist, bpm) = match format {
+            // A song has a file for each chart. Its artists differ when they name who made the chart.
+            Ok(Format::Bms) if !title.is_empty() => (directory, String::new(), 0),
+            // The same, but a directory can have any number of songs, some of them with the same title.
+            Ok(Format::Vos) if !title.is_empty() => (directory, info.artist.trim().to_lowercase(), info.bpm.to_bits()),
+            _ => (file, String::new(), 0),
+        };
+
+        Self {
+            title,
+            path: path.into(),
+            artist,
+            bpm,
+        }
+    }
+}
+
 /// The directories and the file that `path`, as written in a chart, leads through, in lowercase. Charts are authored on
 /// case-insensitive file systems, so a component stands for the entry whose name is the same in lowercase.
 pub fn path_components(path: &str) -> impl Iterator<Item = String> {

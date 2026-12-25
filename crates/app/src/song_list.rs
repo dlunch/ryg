@@ -2,30 +2,36 @@
 
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::Path,
     sync::mpsc::{Receiver, TryRecvError},
     thread::{self, JoinHandle},
 };
 
 use anyhow::anyhow;
 use bevy::{
+    asset::RenderAssetUsages,
     platform::cell::SyncCell,
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     sprite::Anchor,
     text::{FontAtlasSet, FontSource, GenericFontFamily, TextBounds, TextLayoutInfo},
 };
-use ryg_chart::{Chart, ChartInfo};
+use ryg_chart::Chart;
 use ryg_session::Settings;
 
-use crate::{BACKGROUND, Game, Options, Screen, Snapshot, Stage, WINDOW_SIZE};
+use crate::{
+    BACKGROUND, Game, Options, Screen, Snapshot, Stage, WINDOW_SIZE,
+    songs::{ListInput, ListedChart, ROW_COUNT, Row, Songs},
+};
 
 const MARGIN: f32 = 20.0;
 const HEADER_HEIGHT: f32 = 44.0;
 const ROW_HEIGHT: f32 = 46.0;
 /// Of the second line of a row. The title has the first one for itself.
 const DETAIL_HEIGHT: f32 = 18.0;
-/// The selected chart is always in the middle one, so charts that arrive move the others instead of it.
-const ROW_COUNT: usize = 13;
+const ARROW_SIZE: f32 = 12.0;
+/// The selected song is always in this one, so songs that arrive move the others instead of it.
+const SELECTED_ROW: usize = ROW_COUNT / 2;
 
 const ROW_COLOR: Color = Color::srgb(0.06, 0.06, 0.09);
 const SELECTED_ROW_COLOR: Color = Color::srgb(0.16, 0.18, 0.26);
@@ -34,10 +40,13 @@ const ERROR_COLOR: Color = Color::srgb(1.0, 0.5, 0.45);
 
 // Left edges of the columns in the second line of a row.
 const ARTIST_X: f32 = MARGIN - WINDOW_SIZE.x / 2.0;
-const NAME_X: f32 = -60.0;
-const LANES_X: f32 = 80.0;
-const NOTES_X: f32 = 125.0;
-const BPM_X: f32 = 215.0;
+const LEFT_ARROW_X: f32 = -118.0;
+const NAME_X: f32 = -100.0;
+const RIGHT_ARROW_X: f32 = 46.0;
+const POSITION_X: f32 = 66.0;
+const LANES_X: f32 = 110.0;
+const NOTES_X: f32 = 144.0;
+const BPM_X: f32 = 228.0;
 const RIGHT_EDGE: f32 = WINDOW_SIZE.x / 2.0 - MARGIN / 2.0;
 
 // Drawing order. Texts of any length are cut off by what is drawn over them.
@@ -47,30 +56,12 @@ const NAME_LAYER: f32 = 2.0;
 const DETAIL_LAYER: f32 = 3.0;
 const EDGE_LAYER: f32 = 4.0;
 
-/// A chart to choose, known by its file and its index among the charts of that file.
-pub struct ListedChart {
-    pub file: PathBuf,
-    pub index: usize,
-    pub info: ChartInfo,
-}
-
 /// Where the charts of the list come from.
 pub struct Library {
     /// The charts as they are found, until there are no more.
     pub charts: Receiver<ListedChart>,
     /// Loads the chart with an index from a file.
     pub load: fn(&Path, usize) -> anyhow::Result<Chart>,
-}
-
-#[derive(Message, Clone, Copy)]
-pub enum ListInput {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    First,
-    Last,
-    Play,
 }
 
 /// What a song list needs besides the charts it shows.
@@ -130,65 +121,20 @@ enum LoadState {
     Failed(String),
 }
 
-/// The charts found so far.
-#[derive(Resource, Default)]
-struct Charts {
-    /// By title, and for the same title by file and index.
-    sorted: Vec<ListedChart>,
-    selected: usize,
-    /// Whether the player has moved the selection. Until then it stays at the top.
-    is_chosen: bool,
-    is_complete: bool,
-}
-
-impl Charts {
-    fn add(&mut self, charts: Vec<ListedChart>) {
-        let selected = self
-            .sorted
-            .get(self.selected)
-            .filter(|_| self.is_chosen)
-            .map(|chart| (chart.file.clone(), chart.index));
-
-        self.sorted.extend(charts);
-        self.sorted
-            .sort_by_cached_key(|chart| (chart.info.title.to_lowercase(), chart.file.clone(), chart.index));
-
-        if let Some((file, index)) = selected {
-            self.selected = self
-                .sorted
-                .iter()
-                .position(|chart| chart.index == index && chart.file == file)
-                .expect("charts are never removed");
-        }
-    }
-
-    fn select(&mut self, input: ListInput) {
-        let selected = match input {
-            ListInput::Up => self.selected.saturating_sub(1),
-            ListInput::Down => self.selected + 1,
-            ListInput::PageUp => self.selected.saturating_sub(ROW_COUNT),
-            ListInput::PageDown => self.selected + ROW_COUNT,
-            ListInput::First => 0,
-            ListInput::Last => usize::MAX,
-            ListInput::Play => self.selected,
-        };
-        self.selected = selected.min(self.sorted.len().saturating_sub(1));
-        self.is_chosen = !self.sorted.is_empty();
-    }
-
-    /// The chart to show in a row counted from the top.
-    fn at_row(&self, row: usize) -> Option<&ListedChart> {
-        self.sorted.get((self.selected + row).checked_sub(ROW_COUNT / 2)?)
-    }
-}
-
 #[derive(Component)]
 struct CountText;
 
 #[derive(Component)]
 struct StatusText;
 
-/// A text of the chart in a row counted from the top.
+/// Tells that the selected song has more charts on this side.
+#[derive(Component)]
+enum Arrow {
+    Left,
+    Right,
+}
+
+/// A text of the song in a row counted from the top.
 #[derive(Component)]
 struct Cell {
     row: usize,
@@ -200,6 +146,7 @@ enum Column {
     Title,
     Artist,
     Name,
+    Position,
     Lanes,
     Notes,
     Bpm,
@@ -208,7 +155,7 @@ enum Column {
 pub fn add_to(app: &mut App, list: SongList) {
     app.insert_resource(Arrivals(SyncCell::new(list.charts)))
         .insert_resource(list.loader)
-        .init_resource::<Charts>()
+        .init_resource::<Songs>()
         .add_systems(OnEnter(Screen::List), spawn)
         .add_systems(
             Update,
@@ -216,16 +163,17 @@ pub fn add_to(app: &mut App, list: SongList) {
                 receive_charts,
                 finish_loading,
                 handle_input,
-                show_charts,
+                show_songs,
+                show_arrows,
                 show_status,
-                drop_unused_atlases.run_if(resource_changed::<Charts>),
+                drop_unused_atlases.run_if(resource_changed::<Songs>),
             )
                 .chain()
                 .run_if(in_state(Screen::List)),
         );
 }
 
-fn spawn(mut commands: Commands) {
+fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let header_y = (WINDOW_SIZE.y - HEADER_HEIGHT) / 2.0;
     commands.spawn((
         DespawnOnExit(Screen::List),
@@ -240,11 +188,11 @@ fn spawn(mut commands: Commands) {
     let font = FontSource::list([FontSource::Generic(GenericFontFamily::SansSerif), FontSource::default()]);
     for row in 0..ROW_COUNT {
         let top = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT - row as f32 * ROW_HEIGHT;
-        let color = if row == ROW_COUNT / 2 { SELECTED_ROW_COLOR } else { ROW_COLOR };
+        let color = if row == SELECTED_ROW { SELECTED_ROW_COLOR } else { ROW_COLOR };
         for (x, layer) in [
             (-WINDOW_SIZE.x / 2.0 + MARGIN / 2.0, ROW_LAYER),
-            (NAME_X, NAME_LAYER),
-            (LANES_X, DETAIL_LAYER),
+            (LEFT_ARROW_X, NAME_LAYER),
+            (RIGHT_ARROW_X, DETAIL_LAYER),
         ] {
             let height = if layer == ROW_LAYER { ROW_HEIGHT - 2.0 } else { DETAIL_HEIGHT };
             commands.spawn((
@@ -258,13 +206,14 @@ fn spawn(mut commands: Commands) {
             (Column::Title, ARTIST_X, ARTIST_LAYER),
             (Column::Artist, ARTIST_X, ARTIST_LAYER),
             (Column::Name, NAME_X, NAME_LAYER),
+            (Column::Position, POSITION_X, DETAIL_LAYER),
             (Column::Lanes, LANES_X, DETAIL_LAYER),
             (Column::Notes, NOTES_X, DETAIL_LAYER),
             (Column::Bpm, BPM_X, DETAIL_LAYER),
         ] {
             let (y, font_size, color) = match column {
                 Column::Title => (top - 13.0, 18.0, Color::WHITE),
-                _ => (top - ROW_HEIGHT + 2.0 + DETAIL_HEIGHT / 2.0, 14.0, DETAIL_COLOR),
+                _ => (detail_y(row), 14.0, DETAIL_COLOR),
             };
             commands.spawn((
                 DespawnOnExit(Screen::List),
@@ -280,6 +229,23 @@ fn spawn(mut commands: Commands) {
                 Transform::from_xyz(x, y, layer + 0.5),
             ));
         }
+    }
+    let arrow = images.add(arrow_image());
+    for (direction, x) in [(Arrow::Left, LEFT_ARROW_X), (Arrow::Right, RIGHT_ARROW_X)] {
+        commands.spawn((
+            DespawnOnExit(Screen::List),
+            Sprite {
+                image: arrow.clone(),
+                custom_size: Some(Vec2::splat(ARROW_SIZE)),
+                flip_x: matches!(direction, Arrow::Left),
+                ..default()
+            },
+            direction,
+            Anchor::CENTER_LEFT,
+            // Apart from the column before.
+            Transform::from_xyz(x + 3.0, detail_y(SELECTED_ROW), DETAIL_LAYER + 0.5),
+            Visibility::Hidden,
+        ));
     }
     commands.spawn((
         DespawnOnExit(Screen::List),
@@ -304,22 +270,47 @@ fn spawn(mut commands: Commands) {
     ));
 }
 
-fn receive_charts(mut arrivals: ResMut<Arrivals>, mut charts: ResMut<Charts>) {
+/// Middle of the second line of a row.
+fn detail_y(row: usize) -> f32 {
+    WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT - (row + 1) as f32 * ROW_HEIGHT + 2.0 + DETAIL_HEIGHT / 2.0
+}
+
+/// A triangle that points to the right. The fonts of the system may have none.
+fn arrow_image() -> Image {
+    const SIZE: u32 = 32;
+    // Twice the distance from the horizontal line in the middle, which is 0 at the tip.
+    let is_inside = |x: u32, y: u32| (2 * y + 1).abs_diff(SIZE) + x < SIZE;
+    let pixels = (0..SIZE * SIZE).flat_map(|pixel| [255, 255, 255, if is_inside(pixel % SIZE, pixel / SIZE) { 255 } else { 0 }]);
+
+    Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            ..default()
+        },
+        TextureDimension::D2,
+        pixels.collect(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+fn receive_charts(mut arrivals: ResMut<Arrivals>, mut songs: ResMut<Songs>) {
     let mut arrived = Vec::new();
     loop {
         match arrivals.0.get().try_recv() {
             Ok(chart) => arrived.push(chart),
             Err(TryRecvError::Empty) => break,
             Err(TryRecvError::Disconnected) => {
-                if !charts.is_complete {
-                    charts.is_complete = true;
+                if !songs.is_complete {
+                    songs.is_complete = true;
                 }
                 break;
             }
         }
     }
     if !arrived.is_empty() {
-        charts.add(arrived);
+        songs.add(arrived);
     }
 }
 
@@ -337,13 +328,13 @@ fn finish_loading(mut loader: ResMut<Loader>) {
     }
 }
 
-fn handle_input(mut inputs: MessageReader<ListInput>, mut charts: ResMut<Charts>, mut loader: ResMut<Loader>, snapshot: Option<Res<Snapshot>>) {
+fn handle_input(mut inputs: MessageReader<ListInput>, mut songs: ResMut<Songs>, mut loader: ResMut<Loader>, snapshot: Option<Res<Snapshot>>) {
     for &input in inputs.read() {
-        charts.select(input);
+        songs.select(input);
         if matches!(loader.state, LoadState::Loading(_)) {
             continue;
         }
-        loader.state = match (input, charts.sorted.get(charts.selected)) {
+        loader.state = match (input, songs.selected_chart()) {
             (ListInput::Play, Some(chart)) => {
                 let settings = snapshot.as_ref().map_or(loader.settings, |snapshot| snapshot.settings);
                 LoadState::Loading((loader.play)(chart, settings))
@@ -353,38 +344,53 @@ fn handle_input(mut inputs: MessageReader<ListInput>, mut charts: ResMut<Charts>
     }
 }
 
-fn show_charts(charts: Res<Charts>, mut cells: Query<(Ref<Cell>, &mut Text2d)>, count: Single<&mut Text2d, (With<CountText>, Without<Cell>)>) {
+fn show_songs(songs: Res<Songs>, mut cells: Query<(Ref<Cell>, &mut Text2d)>, count: Single<&mut Text2d, (With<CountText>, Without<Cell>)>) {
     for (cell, text) in &mut cells {
-        if !charts.is_changed() && !cell.is_added() {
+        if !songs.is_changed() && !cell.is_added() {
             continue;
         }
-        let shown = charts.at_row(cell.row).map(|chart| cell_text(&chart.info, cell.column));
+        let song = (songs.selected() + cell.row).checked_sub(SELECTED_ROW);
+        let shown = song.and_then(|song| songs.row(song)).map(|row| cell_text(&row, cell.column));
         text.map_unchanged(|text| &mut text.0).set_if_neq(shown.unwrap_or_default());
     }
-    let position = if charts.sorted.is_empty() { 0 } else { charts.selected + 1 };
-    let scanning = if charts.is_complete { "" } else { "  SCANNING..." };
+    let position = if songs.len() == 0 { 0 } else { songs.selected() + 1 };
+    let scanning = if songs.is_complete { "" } else { "  SCANNING..." };
     count
         .into_inner()
         .map_unchanged(|text| &mut text.0)
-        .set_if_neq(format!("{position} / {}{scanning}", charts.sorted.len()));
+        .set_if_neq(format!("{position} / {}{scanning}", songs.len()));
 }
 
-fn cell_text(info: &ChartInfo, column: Column) -> String {
+fn cell_text(row: &Row, column: Column) -> String {
+    let info = &row.chart.info;
     match column {
         Column::Title => info.title.clone(),
         Column::Artist => info.artist.clone(),
         Column::Name => info.name.clone(),
+        Column::Position if row.chart_count == 1 => String::new(),
+        Column::Position => format!("{}/{}", row.position + 1, row.chart_count),
         Column::Lanes => format!("{}K", info.lane_count),
         Column::Notes => info.note_count.map(|count| format!("{count} notes")).unwrap_or_default(),
         Column::Bpm => format!("{:.0} BPM", info.bpm),
     }
 }
 
-fn show_status(charts: Res<Charts>, loader: Res<Loader>, text: Single<(&mut Text2d, &mut TextColor), With<StatusText>>) {
+fn show_arrows(songs: Res<Songs>, mut arrows: Query<(&Arrow, &mut Visibility)>) {
+    let row = songs.row(songs.selected());
+    for (arrow, mut visibility) in &mut arrows {
+        let has_more = row.as_ref().is_some_and(|row| match arrow {
+            Arrow::Left => row.position > 0,
+            Arrow::Right => row.position + 1 < row.chart_count,
+        });
+        visibility.set_if_neq(if has_more { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+fn show_status(songs: Res<Songs>, loader: Res<Loader>, text: Single<(&mut Text2d, &mut TextColor), With<StatusText>>) {
     let (text, mut color) = text.into_inner();
     let (shown, shown_color) = match &loader.state {
-        LoadState::Idle if charts.is_complete && charts.sorted.is_empty() => ("There are no charts.", DETAIL_COLOR),
-        LoadState::Idle => ("ENTER TO PLAY, ESC TO QUIT", DETAIL_COLOR),
+        LoadState::Idle if songs.is_complete && songs.len() == 0 => ("There are no charts.", DETAIL_COLOR),
+        LoadState::Idle => ("LEFT AND RIGHT FOR THE DIFFICULTY, ENTER TO PLAY, ESC TO QUIT", DETAIL_COLOR),
         LoadState::Loading(_) => ("LOADING...", Color::WHITE),
         LoadState::Failed(error) => (error.as_str(), ERROR_COLOR),
     };
@@ -397,38 +403,4 @@ fn show_status(charts: Res<Charts>, loader: Res<Loader>, text: Single<(&mut Text
 fn drop_unused_atlases(texts: Query<&TextLayoutInfo>, mut atlases: ResMut<FontAtlasSet>) {
     let used: HashSet<_> = texts.iter().flat_map(|text| &text.glyphs).map(|glyph| glyph.atlas_info.texture).collect();
     atlases.retain(|_, atlases| atlases.iter().any(|atlas| used.contains(&atlas.texture.id())));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chart(title: &str) -> ListedChart {
-        ListedChart {
-            file: title.into(),
-            index: 0,
-            info: ChartInfo {
-                title: title.into(),
-                artist: String::new(),
-                name: String::new(),
-                lane_count: 7,
-                note_count: None,
-                bpm: 120.0,
-            },
-        }
-    }
-
-    #[test]
-    fn arriving_charts_keep_the_chosen_one_selected() {
-        let mut charts = Charts::default();
-        charts.add(vec![chart("m")]);
-        charts.add(vec![chart("c"), chart("x")]);
-        assert_eq!(charts.sorted[charts.selected].info.title, "c");
-
-        charts.select(ListInput::Down);
-        charts.add(vec![chart("a"), chart("d"), chart("z")]);
-
-        assert_eq!(charts.sorted[charts.selected].info.title, "m");
-        assert_eq!(charts.selected, 3);
-    }
 }

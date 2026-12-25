@@ -126,11 +126,7 @@ fn find_charts(paths: Vec<PathBuf>) -> io::Result<Receiver<ListedChart>> {
             Ok((file, infos)) => {
                 for (index, info) in infos.into_iter().enumerate() {
                     // Fails when the game has ended, and with it soon this thread.
-                    let _ = sender.send(ListedChart {
-                        file: file.clone(),
-                        index,
-                        info,
-                    });
+                    let _ = sender.send(ListedChart::new(file.clone(), index, info));
                 }
             }
             Err(error) => tracing::warn!("{error:#}"),

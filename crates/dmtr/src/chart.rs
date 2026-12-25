@@ -61,6 +61,7 @@ fn convert_patterns(
                     title: String::from_utf8_lossy(song).into_owned(),
                     artist: String::new(),
                     name: format!("{}KEY {difficulty}", tracks.len()),
+                    level: None,
                     lane_count: tracks.len() as u8,
                     timing,
                     notes,

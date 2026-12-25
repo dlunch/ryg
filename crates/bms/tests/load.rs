@@ -49,7 +49,7 @@ fn converts_header_measures_and_sounds() {
 
     assert_eq!(
         (chart.title.as_str(), chart.artist.as_str(), chart.name.as_str()),
-        ("Song [7KEYS]", "Someone", "ANOTHER 12")
+        ("Song", "Someone", "7KEYS ANOTHER 12")
     );
     assert_eq!(chart.lane_count, 8);
     assert_eq!(chart.bar_lines, [Beat(0.0), Beat(4.0), Beat(7.0), Beat(11.0)]);
@@ -158,6 +158,21 @@ fn separates_indexes_by_case_in_base_62() {
     let chart = load_chart("#WAVaa a.wav\n#WAVAA b.wav\n#00001:aaAA\n#BASE 62\n");
 
     assert_eq!(bgm(&chart), [(0.0, b"a.wav".as_slice()), (2.0, b"b.ogg")]);
+}
+
+#[test]
+fn separates_the_chart_from_the_song_in_titles() {
+    for (title, song, name) in [
+        ("舞姫 ～buki～　[5key hard]", "舞姫 ～buki～", "5key hard"),
+        ("Hour (soon! mix)　[7key ANOTHER LN]", "Hour (soon! mix)", "7key ANOTHER LN"),
+        ("Song -Hyper-", "Song", "Hyper"),
+        ("Song (another mix)", "Song (another mix)", ""),
+        ("[Another]", "[Another]", ""),
+    ] {
+        let chart = load_chart(format!("#TITLE {title}\n#00011:01"));
+
+        assert_eq!((chart.title.as_str(), chart.name.as_str()), (song, name));
+    }
 }
 
 #[test]
