@@ -1,0 +1,261 @@
+//! Be-Music Source charts: `.bms`, `.bme`, `.bml` and `.pms` files.
+
+mod control_flow;
+mod encoding;
+mod source;
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    io,
+    path::Path,
+    sync::Arc,
+};
+
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, SampleId, Sound, Timing};
+
+use self::source::{Channel, Object, ObjectId, Source, channel};
+
+/// Tempo of a file without a `#BPM`, from the original specification.
+const DEFAULT_BPM: f64 = 130.0;
+
+/// Extensions a sound may have instead of the one in its `#WAVxx`: packages are commonly converted without editing the charts.
+const AUDIO_EXTENSIONS: [&str; 4] = ["wav", "ogg", "mp3", "flac"];
+
+/// Channels of the lanes of each key mode, from left to right. 16 and 26 are the scratches.
+///
+/// The key mode is not declared reliably, so it is the first one here that has all channels in use. Nine keys is the layout of
+/// `.pms` files; it comes before ten keys because its channels are a subset.
+const KEY_MODES: [&[Channel]; 5] = [
+    // 5 keys
+    &[*b"16", *b"11", *b"12", *b"13", *b"14", *b"15"],
+    // 7 keys
+    &[*b"16", *b"11", *b"12", *b"13", *b"14", *b"15", *b"18", *b"19"],
+    // 9 buttons
+    &[*b"11", *b"12", *b"13", *b"14", *b"15", *b"22", *b"23", *b"24", *b"25"],
+    // 10 keys
+    &[
+        *b"16", *b"11", *b"12", *b"13", *b"14", *b"15", *b"21", *b"22", *b"23", *b"24", *b"25", *b"26",
+    ],
+    ALL_LANES,
+];
+
+/// 14 keys
+const ALL_LANES: &[Channel] = &[
+    *b"16", *b"11", *b"12", *b"13", *b"14", *b"15", *b"18", *b"19", *b"21", *b"22", *b"23", *b"24", *b"25", *b"28", *b"29", *b"26",
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("the file has no BMS objects")]
+    NoObjects,
+    #[error("long notes in the #LNTYPE 2 notation are not supported")]
+    UnsupportedLongNotes,
+    #[error("failed to read {name}")]
+    ReadFile { name: String, source: io::Error },
+}
+
+/// A note of one key, before its lane is known.
+struct KeyNote {
+    beat: Beat,
+    hold_end: Option<Beat>,
+    id: ObjectId,
+}
+
+/// Loads the chart in `data`. `read_file` reads a file named relative to the directory of the chart.
+///
+/// Sounds whose file does not exist are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
+pub fn load(data: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
+    let text = encoding::decode(data);
+    let source = Source::parse(&control_flow::resolve(&text));
+    if source.measures.is_empty() {
+        return Err(Error::NoObjects);
+    }
+
+    let samples = load_samples(&source, read_file)?;
+    // Gains above 100% would need headroom that the samples do not have.
+    let volume = source.volume.map_or(1.0, |percent| (percent / 100.0).min(1.0) as f32);
+    let sound = |id: ObjectId| {
+        let id = SampleId::from(id);
+        samples.contains_key(&id).then_some(Sound::Sample { id, volume, pan: 0.0 })
+    };
+
+    let mut background = source.objects(channel::BGM);
+    let keys = key_notes(&source, &mut background)?;
+    let lanes = KEY_MODES
+        .into_iter()
+        .find(|lanes| keys.iter().all(|(key, _)| lanes.contains(key) || !ALL_LANES.contains(key)))
+        .unwrap_or(ALL_LANES);
+
+    let mut notes = Vec::new();
+    for (key, key_notes) in keys {
+        let Some(lane) = lanes.iter().position(|channel| *channel == key) else {
+            // Free zones, pedals and extra keys: there is nothing to hit, but their sounds belong to the song.
+            background.extend(key_notes.into_iter().map(|note| Object {
+                beat: note.beat,
+                id: note.id,
+            }));
+            continue;
+        };
+        notes.extend(key_notes.into_iter().map(|note| Note {
+            lane: lane as u8,
+            beat: note.beat,
+            hold_end: note.hold_end,
+            sound: sound(note.id),
+        }));
+    }
+    notes.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
+
+    let mut bgm: Vec<BgmEvent> = background
+        .into_iter()
+        .filter_map(|object| {
+            Some(BgmEvent {
+                beat: object.beat,
+                action: BgmAction::Play(sound(object.id)?),
+            })
+        })
+        .collect();
+    bgm.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
+
+    let difficulty = match source.difficulty.parse() {
+        Ok(1) => "BEGINNER",
+        Ok(2) => "NORMAL",
+        Ok(3) => "HYPER",
+        Ok(4) => "ANOTHER",
+        Ok(5) => "INSANE",
+        _ => "",
+    };
+
+    Ok(vec![Chart {
+        title: format!("{} {}", source.title, source.subtitle).trim().into(),
+        artist: source.artist.into(),
+        name: format!("{difficulty} {}", source.play_level).trim().into(),
+        lane_count: lanes.len() as u8,
+        timing: timing(&source),
+        notes,
+        bgm,
+        bar_lines: source.measures,
+        samples,
+    }])
+}
+
+fn timing(source: &Source) -> Timing {
+    // On a conflict the extended channel counts, being the one that can hold the exact tempo.
+    let mut bpm_changes: Vec<(Beat, f64)> = source
+        .objects(channel::BPM)
+        .into_iter()
+        .filter_map(|object| Some((object.beat, object.id.as_hex()?.into())))
+        .collect();
+    bpm_changes.extend(
+        source
+            .objects(channel::EXTENDED_BPM)
+            .into_iter()
+            .filter_map(|object| Some((object.beat, *source.bpms.get(&object.id)?))),
+    );
+    let stops: Vec<(Beat, Beat)> = source
+        .objects(channel::STOP)
+        .into_iter()
+        .filter_map(|object| Some((object.beat, *source.stops.get(&object.id)?)))
+        .collect();
+
+    Timing::new(source.bpm.unwrap_or(DEFAULT_BPM), &bpm_changes, &stops)
+}
+
+/// Notes by the visible channel of their key. Notes that cannot be played because the key is being held go to `background`.
+fn key_notes(source: &Source, background: &mut Vec<Object>) -> Result<Vec<(Channel, Vec<KeyNote>)>, Error> {
+    let keys: BTreeSet<Channel> = source
+        .channels()
+        .filter_map(|channel| match channel {
+            [b'1' | b'2', _] => Some(channel),
+            [b'5', key] => Some([b'1', key]),
+            [b'6', key] => Some([b'2', key]),
+            _ => None,
+        })
+        .collect();
+
+    let mut result = Vec::new();
+    for key in keys {
+        let [side, number] = key;
+        let long_objects = source.objects([side + (b'5' - b'1'), number]);
+        if !long_objects.is_empty() && matches!(source.long_note_type.parse(), Ok(2)) {
+            return Err(Error::UnsupportedLongNotes);
+        }
+
+        // Every second object ends the long note started by the one before; its own sound is not played.
+        let mut notes: Vec<KeyNote> = long_objects
+            .chunks(2)
+            .map(|pair| KeyNote {
+                beat: pair[0].beat,
+                hold_end: pair.get(1).map(|end| end.beat),
+                id: pair[0].id,
+            })
+            .collect();
+
+        let mut visible_notes: Vec<KeyNote> = Vec::new();
+        for object in source.objects(key) {
+            if Some(object.id) != source.long_note_end {
+                visible_notes.push(KeyNote {
+                    beat: object.beat,
+                    hold_end: None,
+                    id: object.id,
+                });
+            } else if let Some(start) = visible_notes.last_mut().filter(|note| note.hold_end.is_none()) {
+                start.hold_end = Some(object.beat);
+            }
+        }
+
+        let long_note_count = notes.len();
+        for note in visible_notes {
+            let long_notes = &notes[..long_note_count];
+            let next = long_notes.partition_point(|long| long.hold_end.unwrap_or(long.beat) < note.beat);
+            if long_notes.get(next).is_some_and(|long| long.beat <= note.hold_end.unwrap_or(note.beat)) {
+                background.push(Object {
+                    beat: note.beat,
+                    id: note.id,
+                });
+            } else {
+                notes.push(note);
+            }
+        }
+
+        if !notes.is_empty() {
+            result.push((key, notes));
+        }
+    }
+
+    Ok(result)
+}
+
+fn load_samples(source: &Source, read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<HashMap<SampleId, Arc<[u8]>>, Error> {
+    let mut files: HashMap<&str, Option<Arc<[u8]>>> = HashMap::new();
+    let mut samples = HashMap::new();
+    for (id, name) in &source.wavs {
+        let file = match files.get(name) {
+            Some(file) => file.clone(),
+            None => {
+                let file = read_sample(name, read_file)?;
+                files.insert(name, file.clone());
+                file
+            }
+        };
+        if let Some(file) = file {
+            samples.insert(SampleId::from(*id), file);
+        }
+    }
+
+    Ok(samples)
+}
+
+fn read_sample(name: &str, read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Option<Arc<[u8]>>, Error> {
+    let name = name.replace('\\', "/");
+    let alternatives = AUDIO_EXTENSIONS.map(|extension| Path::new(&name).with_extension(extension).to_string_lossy().into_owned());
+
+    for candidate in [name].into_iter().chain(alternatives) {
+        match read_file(&candidate) {
+            Ok(data) => return Ok(Some(data.into())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => return Err(Error::ReadFile { name: candidate, source }),
+        }
+    }
+
+    Ok(None)
+}
