@@ -52,7 +52,7 @@ fn judgments(player: &mut Player) -> Vec<(usize, Judgment)> {
         .drain_events()
         .filter_map(|event| match event {
             Event::Judged { note, judgment } => Some((note, judgment)),
-            Event::Sound { .. } => None,
+            Event::Sound { .. } | Event::SoundCut { .. } => None,
         })
         .collect()
 }
@@ -158,6 +158,20 @@ fn hold_release_is_judged_by_how_early_it_is_with_wider_windows() {
 }
 
 #[test]
+fn dropped_hold_cuts_its_sound() {
+    let mut player = Player::new(&chart(steady(), &[(0, 2.0, Some(4.0)), (1, 2.0, Some(4.0))]));
+    player.input(press(1.0, 0));
+    player.input(press(1.0, 1));
+    player.drain_events().for_each(drop);
+
+    player.input(release(1.5, 0));
+    player.input(release(1.95, 1));
+
+    let cuts: Vec<Event> = player.drain_events().filter(|event| matches!(event, Event::SoundCut { .. })).collect();
+    assert_eq!(cuts, [Event::SoundCut { note: 0 }]);
+}
+
+#[test]
 fn hold_with_a_missed_head_fails_as_a_whole() {
     let mut player = Player::new(&chart(steady(), &[(0, 2.0, Some(4.0))]));
 
@@ -186,20 +200,29 @@ fn bad_and_miss_break_the_combo_and_score_is_the_share_of_perfect_points() {
 
 #[test]
 fn autoplay_clears_everything_with_the_best_judgment() {
-    // A hold ending where the next note on its lane starts, and a hold starting together with a tap.
+    // On lane 1, a tap right before a hold, and another hold starting where that one ends.
     let chart = chart(
         steady(),
-        &[(0, 1.0, None), (1, 2.0, Some(3.0)), (2, 2.0, None), (1, 3.0, Some(4.0)), (3, 4.0, None)],
+        &[
+            (0, 1.0, None),
+            (1, 1.95, None),
+            (1, 2.0, Some(3.0)),
+            (2, 2.0, None),
+            (1, 3.0, Some(4.0)),
+            (3, 4.0, None),
+        ],
     );
     let mut player = Player::new(&chart);
+    assert!(!player.is_finished());
 
     for input in autoplay(&chart) {
         player.input(input);
     }
     player.advance(10.0);
 
-    assert_eq!(player.count(Judgment::Perfect), 7);
-    assert_eq!(player.max_combo(), 7);
+    assert!(player.is_finished());
+    assert_eq!(player.count(Judgment::Perfect), 8);
+    assert_eq!(player.max_combo(), 8);
     assert_eq!(player.score(), MAX_SCORE);
 }
 

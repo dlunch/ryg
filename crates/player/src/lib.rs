@@ -86,6 +86,8 @@ pub enum Event {
     Judged { note: usize, judgment: Judgment },
     /// The note's sound is to be played now.
     Sound { note: usize },
+    /// A hold was released too early; its sound is to stop now.
+    SoundCut { note: usize },
 }
 
 struct NoteTime {
@@ -197,6 +199,7 @@ impl Player {
                         self.finish(lane, NoteState::Cleared);
                     }
                     None => {
+                        self.events.push(Event::SoundCut { note });
                         self.judge(note, Judgment::Miss);
                         self.finish(lane, NoteState::Failed);
                     }
@@ -209,6 +212,11 @@ impl Player {
     /// Takes the events produced since the last call, in the order they happened.
     pub fn drain_events(&mut self) -> impl Iterator<Item = Event> + '_ {
         self.events.drain(..)
+    }
+
+    /// Whether every note has been judged.
+    pub fn is_finished(&self) -> bool {
+        self.lanes.iter().all(|lane| lane.front == lane.notes.len())
     }
 
     pub fn note_state(&self, note: usize) -> NoteState {
@@ -260,26 +268,24 @@ impl Player {
     }
 }
 
+/// How long autoplay keeps the key of a tap down.
+const TAP_DURATION: f64 = 0.05;
+
 /// Inputs that play `chart` perfectly, sorted by time.
 pub fn autoplay(chart: &Chart) -> Vec<LaneInput> {
-    let mut inputs: Vec<LaneInput> = chart
-        .notes
-        .iter()
-        .flat_map(|note| {
-            let press = LaneInput {
-                time: chart.timing.time_at(note.beat),
-                lane: note.lane,
-                kind: InputKind::Press,
-            };
-            let release = note.hold_end.map(|end| LaneInput {
-                time: chart.timing.time_at(end),
-                lane: note.lane,
-                kind: InputKind::Release,
-            });
-            [Some(press), release].into_iter().flatten()
-        })
-        .collect();
-    // Stable, so a hold's release stays ahead of a press that starts at the same instant on its lane.
+    let mut inputs = Vec::with_capacity(chart.notes.len() * 2);
+    let mut next_presses = vec![f64::INFINITY; usize::from(chart.lane_count)];
+    for note in chart.notes.iter().rev() {
+        let press = chart.timing.time_at(note.beat);
+        let next_press = &mut next_presses[usize::from(note.lane)];
+        let release = note
+            .hold_end
+            .map_or((press + TAP_DURATION).min(*next_press), |end| chart.timing.time_at(end));
+        *next_press = press;
+        inputs.extend([(release, InputKind::Release), (press, InputKind::Press)].map(|(time, kind)| LaneInput { time, lane: note.lane, kind }));
+    }
+    // Back in chart order, the stable sort keeps a release ahead of the next press on its lane at the same instant.
+    inputs.reverse();
     inputs.sort_by(|a, b| a.time.total_cmp(&b.time));
 
     inputs
