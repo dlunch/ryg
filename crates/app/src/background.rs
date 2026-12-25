@@ -1,7 +1,6 @@
 //! The animation that comes with a song, beside the lanes.
 
 use bevy::prelude::*;
-use ryg_animation::Decoder;
 
 use crate::{
     Screen, Snapshot, Song, WINDOW_SIZE,
@@ -22,7 +21,7 @@ pub fn spawn(
     mut materials: ResMut<Assets<AnimationMaterial>>,
 ) {
     let Some(animation) = &song.chart.background else { return };
-    let source = ImageSource::new(Decoder::new(animation.clone()));
+    let source = ImageSource::new(animation);
     let left = playfield::width(&song);
     let area = WINDOW_SIZE - Vec2::new(left, 0.0);
 

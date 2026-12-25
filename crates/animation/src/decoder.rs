@@ -1,20 +1,20 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
-    sync::Arc,
 };
 
 use image::{DynamicImage, ImageReader, ImageResult, Limits, RgbaImage};
 use tracing::warn;
 
-use crate::{Animation, ImageData, ImageFile, ImageId, MAX_IMAGE_SIZE, VideoPlayer};
+use crate::{Appearance, ImageData, ImageFile, ImageId, MAX_IMAGE_SIZE, VideoPlayer};
 
 /// Seconds from when an image is decoded until it is seen.
 const LEAD: f64 = 2.0;
 
 /// Decodes the images of an animation shortly before they are seen.
 pub struct Decoder {
-    animation: Arc<Animation>,
+    images: Vec<ImageData>,
+    appearances: Vec<Appearance>,
     /// Those whose last change was not to be dropped.
     kept: BTreeSet<ImageId>,
     /// Of the videos that are kept, with their starts.
@@ -31,9 +31,11 @@ pub enum Change {
 }
 
 impl Decoder {
-    pub fn new(animation: Arc<Animation>) -> Self {
+    /// Takes the `images` and the `appearances` of an animation.
+    pub fn new(images: Vec<ImageData>, appearances: Vec<Appearance>) -> Self {
         Self {
-            animation,
+            images,
+            appearances,
             kept: BTreeSet::new(),
             players: BTreeMap::new(),
             broken: BTreeSet::new(),
@@ -43,7 +45,12 @@ impl Decoder {
     /// The next change to the images that are kept to draw the animation from `time` on, or `None` if they are all there. Decodes one
     /// image at most, or what a video needs to catch up.
     pub fn next_change(&mut self, time: f64) -> Option<(ImageId, Change)> {
-        let needed = self.animation.images_between(time, time + LEAD);
+        let started = &self.appearances[..self.appearances.partition_point(|appearance| appearance.time.start <= time + LEAD)];
+        let needed: Vec<_> = started
+            .iter()
+            .filter(|appearance| time < appearance.time.end)
+            .map(|appearance| appearance.image)
+            .collect();
         if let Some(&id) = self.kept.iter().find(|id| !needed.contains(id)) {
             self.kept.remove(&id);
             self.players.remove(&id);
@@ -51,7 +58,7 @@ impl Decoder {
         }
 
         for id in &needed {
-            if let ImageData::Video { video, start } = &self.animation.images[id.0]
+            if let ImageData::Video { video, start } = &self.images[id.0]
                 && self.kept.insert(*id)
             {
                 self.players.insert(*id, (VideoPlayer::new(video), *start));
@@ -64,7 +71,7 @@ impl Decoder {
         }
 
         for id in needed {
-            let ImageData::Still(file) = &self.animation.images[id.0] else {
+            let ImageData::Still(file) = &self.images[id.0] else {
                 continue;
             };
             if self.broken.contains(&id) || self.kept.contains(&id) {

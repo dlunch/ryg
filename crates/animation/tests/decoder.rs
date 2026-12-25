@@ -1,4 +1,4 @@
-use std::{io::Cursor, iter, sync::Arc};
+use std::{io::Cursor, iter};
 
 use glam::{UVec2, Vec2};
 use image::{ImageFormat, Rgba, RgbaImage};
@@ -32,19 +32,21 @@ fn cues(images: &[(f64, usize)]) -> Vec<Cue> {
     images.iter().map(cue).collect()
 }
 
-fn animation(images: Vec<ImageData>, channels: Vec<Vec<Cue>>, cutaway: Vec<Cue>) -> Decoder {
+fn decoder(images: Vec<ImageData>, channels: Vec<Vec<Cue>>, cutaway: Vec<Cue>) -> Decoder {
     let area = Area {
         origin: Vec2::ZERO,
         size: SIZE.as_vec2(),
     };
 
-    Decoder::new(Arc::new(Animation {
+    let animation = Animation {
         stage: SIZE.as_vec2(),
         channels,
         cutaway,
         clips: (0..images.len()).map(|image| Clip::still(ImageId(image), SIZE, area)).collect(),
         images,
-    }))
+    };
+
+    Decoder::new(animation.images.clone(), animation.appearances())
 }
 
 /// The images that are decoded and those that are dropped.
@@ -59,7 +61,7 @@ fn changes(decoder: &mut Decoder, time: f64) -> [Vec<usize>; 2] {
 fn keeps_the_images_that_are_seen_now_or_soon() {
     let images = (0..4).map(|_| image_file(false)).collect();
     let channels = vec![cues(&[(0.0, 0), (10.0, 1), (20.0, 0)]), cues(&[(9.5, 2)])];
-    let mut decoder = animation(images, channels, cues(&[(f64::NEG_INFINITY, 3)]));
+    let mut decoder = decoder(images, channels, cues(&[(f64::NEG_INFINITY, 3)]));
 
     assert_eq!(changes(&mut decoder, -5.0), [vec![3], vec![]]);
     assert_eq!(changes(&mut decoder, 5.0), [vec![0], vec![]]);
@@ -70,7 +72,7 @@ fn keeps_the_images_that_are_seen_now_or_soon() {
 
 #[test]
 fn makes_black_transparent_where_it_should_be() {
-    let mut decoder = animation(
+    let mut decoder = decoder(
         vec![image_file(false), image_file(true)],
         vec![cues(&[(0.0, 0)]), cues(&[(0.0, 1)])],
         Vec::new(),
@@ -89,7 +91,7 @@ fn goes_on_without_images_that_are_broken() {
         contents: b"BM".as_slice().into(),
         is_black_transparent: false,
     });
-    let mut decoder = animation(vec![broken, image_file(false)], vec![cues(&[(0.0, 0), (1.0, 1)])], Vec::new());
+    let mut decoder = decoder(vec![broken, image_file(false)], vec![cues(&[(0.0, 0), (1.0, 1)])], Vec::new());
 
     assert_eq!(changes(&mut decoder, 0.0), [vec![1], vec![]]);
 }

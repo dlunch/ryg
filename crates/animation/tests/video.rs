@@ -1,5 +1,3 @@
-use std::iter;
-
 use ryg_animation::{Video, VideoPlayer};
 
 /// Three seconds with sound. The luma of each picture is 2 above that of the one before, from 16 on.
@@ -52,8 +50,8 @@ fn returns_each_picture_once() {
 
 #[test]
 fn catches_up_after_a_pause() {
-    for frame in 26..74 {
-        let mut player = open(MPEG1);
+    for (file, frame) in [MPEG1, BINK].into_iter().flat_map(|file| (26..74).map(move |frame| (file, frame))) {
+        let mut player = open(file);
         picture_in(&mut player, 0);
 
         // Some pictures cannot be decoded without those that are passed over. The next frame has one again.
@@ -66,15 +64,6 @@ fn catches_up_after_a_pause() {
             "{frame}"
         );
     }
-}
-
-#[test]
-fn catches_up_with_a_bink_video_in_several_calls() {
-    let mut player = open(BINK);
-    picture_in(&mut player, 0);
-
-    let shown: Vec<_> = iter::from_fn(|| picture_in(&mut player, 11)).collect();
-    assert_eq!(shown, [4, 8, 11]);
 }
 
 #[test]

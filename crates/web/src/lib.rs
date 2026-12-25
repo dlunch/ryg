@@ -61,6 +61,10 @@ struct Library {
 
 #[wasm_bindgen(start)]
 fn start() {
+    // This runs in the worker that decodes images too, which has no page.
+    if web_sys::window().is_none() {
+        return;
+    }
     ryg_app::init_logging();
 
     let page = Rc::new(Page::default());

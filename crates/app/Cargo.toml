@@ -26,5 +26,18 @@ x11-dl = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { workspace = true, features = ["bevy_winit", "keyboard", "webgl2"] }
+image = { workspace = true }
+js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["HtmlCanvasElement", "KeyboardEvent", "Performance", "Window"] }
+web-sys = { workspace = true, features = [
+    "DedicatedWorkerGlobalScope",
+    "ErrorEvent",
+    "HtmlCanvasElement",
+    "KeyboardEvent",
+    "MessageEvent",
+    "Performance",
+    "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+] }

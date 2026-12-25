@@ -24,6 +24,11 @@ impl Stream {
 
         Ok((Self { data, pictures }, info))
     }
+
+    /// The video without anything else that was in the file.
+    pub fn contents(&self) -> &[u8] {
+        &self.data
+    }
 }
 
 pub struct Decoder {

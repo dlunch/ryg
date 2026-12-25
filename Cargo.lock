@@ -4834,6 +4834,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "image",
+ "js-sys",
  "ryg-animation",
  "ryg-audio",
  "ryg-chart",

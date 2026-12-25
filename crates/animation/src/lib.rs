@@ -4,7 +4,7 @@ mod decoder;
 mod images;
 mod video;
 
-use std::{array, sync::Arc};
+use std::{array, iter, ops::Range, sync::Arc};
 
 use glam::{UVec2, Vec2, Vec4};
 
@@ -25,6 +25,7 @@ pub struct Animation {
     pub images: Vec<ImageData>,
 }
 
+#[derive(Clone)]
 pub enum ImageData {
     Still(ImageFile),
     /// An image that changes, independently of the clips that show it. It is not seen before the start and after the end.
@@ -35,11 +36,19 @@ pub enum ImageData {
     },
 }
 
+#[derive(Clone)]
 pub struct ImageFile {
     /// Of a bmp, jpg or png file.
     pub contents: Arc<[u8]>,
     /// Whether pixels that are black, and nothing but black, are not seen.
     pub is_black_transparent: bool,
+}
+
+/// When an image may be seen.
+pub struct Appearance {
+    pub image: ImageId,
+    /// In seconds.
+    pub time: Range<f64>,
 }
 
 /// Replaces what a channel shows.
@@ -227,21 +236,22 @@ impl Animation {
         self.channel_at(&self.cutaway, time)
     }
 
-    /// Images that may be seen at a time between two, in the order in which they are.
-    fn images_between(&self, start: f64, end: f64) -> Vec<ImageId> {
-        let mut cues: Vec<_> = self
-            .channels
-            .iter()
-            .chain([&self.cutaway])
-            .flat_map(|cues| {
-                let first = cues.partition_point(|cue| cue.time <= start).saturating_sub(1);
-                &cues[first..cues.partition_point(|cue| cue.time <= end)]
-            })
-            .collect();
-        cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+    /// Sorted by their starts.
+    pub fn appearances(&self) -> Vec<Appearance> {
+        let channels = self.channels.iter().chain([&self.cutaway]);
+        let cues = channels.flat_map(|cues| {
+            let ends = cues.iter().skip(1).map(|cue| cue.time).chain([f64::INFINITY]);
+            iter::zip(cues, ends)
+        });
+        let plays = cues.filter_map(|(cue, end)| Some((cue.play?, cue.time..end)));
+        let appearances = plays.flat_map(|(play, time)| {
+            let images = self.clips[play.clip.0].images();
+            images.map(move |image| Appearance { image, time: time.clone() })
+        });
+        let mut appearances: Vec<_> = appearances.collect();
+        appearances.sort_by(|a, b| a.time.start.total_cmp(&b.time.start));
 
-        let clips = cues.into_iter().filter_map(|cue| cue.play).map(|play| &self.clips[play.clip.0]);
-        clips.flat_map(Clip::images).collect()
+        appearances
     }
 
     fn channel_at(&self, cues: &[Cue], time: f64) -> Vec<Quad> {

@@ -61,6 +61,14 @@ impl Video {
         })
     }
 
+    /// What `open` makes the same video of.
+    pub fn contents(&self) -> &[u8] {
+        match &self.stream {
+            Stream::Mpeg(stream) => stream.contents(),
+            Stream::Bink(file) => file,
+        }
+    }
+
     pub fn size(&self) -> UVec2 {
         self.info.size
     }
@@ -114,8 +122,8 @@ impl VideoPlayer {
         }
     }
 
-    /// The picture that is seen `time` seconds after the start, unless it or a later one has been returned before. After a pause it may be an
-    /// earlier one, as it takes several calls to catch up. The first and the last picture count as seen before and after the video.
+    /// The picture that is seen `time` seconds after the start, unless it or a later one has been returned before. The first and the last picture
+    /// count as seen before and after the video.
     pub fn picture_at(&mut self, time: f64) -> Option<RgbaImage> {
         let wanted = ((time.max(0.0) * self.info.frame_rate()) as usize).min(self.info.picture_count - 1);
         let picture = match &mut self.decoder {

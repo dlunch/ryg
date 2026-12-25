@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::anyhow;
 use bevy::{asset::RenderAssetUsages, prelude::*, sprite::Anchor, text::TextBounds};
-use ryg_animation::{Animation, Decoder};
+use ryg_animation::Animation;
 use ryg_chart::{Chart, ChartInfo};
 use ryg_loader::Cover;
 use ryg_session::Settings;
@@ -79,8 +79,8 @@ impl Loader {
                         }
                     },
                     Cover::Scene(scene) => {
-                        let scene = Arc::new(scene);
-                        DecodedCover::Scene(scene.clone(), ImageSource::prepared(Decoder::new(scene), 0.0))
+                        let source = ImageSource::prepared(&scene, 0.0);
+                        DecodedCover::Scene(scene.into(), source)
                     }
                 };
                 *loading.cover.lock().expect("nothing panics with it") = Some(cover);
