@@ -108,7 +108,7 @@ pub fn width(song: &Song) -> f32 {
 
 /// Middle of the lanes, which make room for the background.
 fn center_x(song: &Song) -> f32 {
-    if song.background.is_some() {
+    if song.chart.background.is_some() {
         (width(song) - WINDOW_SIZE.x) / 2.0
     } else {
         0.0
@@ -117,7 +117,7 @@ fn center_x(song: &Song) -> f32 {
 
 pub fn lane_width(song: &Song) -> f32 {
     // Leaves a background a square as high as the window.
-    let width = if song.background.is_some() {
+    let width = if song.chart.background.is_some() {
         WINDOW_SIZE.x - WINDOW_SIZE.y
     } else {
         WINDOW_SIZE.x

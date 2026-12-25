@@ -1,12 +1,16 @@
 //! Format-independent model of an animation made of pictures. What it shows is a function of the time alone.
 
+mod decoder;
 mod images;
 
 use std::{array, sync::Arc};
 
 use glam::{UVec2, Vec2, Vec4};
 
-pub use self::images::{Images, MAX_IMAGE_SIZE};
+pub use self::{
+    decoder::{Change, Decoder, decode_image},
+    images::{Images, MAX_IMAGE_SIZE},
+};
 
 pub struct Animation {
     /// Size of what is seen. Positions count from its top left corner, down and to the right.
@@ -45,7 +49,7 @@ pub struct Play {
 pub struct ClipId(pub usize);
 
 /// Index in `Animation::images`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ImageId(pub usize);
 
 #[derive(Clone, Copy)]
@@ -211,6 +215,23 @@ impl Animation {
         self.channel_at(&self.cutaway, time)
     }
 
+    /// Images that may be seen at a time between two, in the order in which they are.
+    fn images_between(&self, start: f64, end: f64) -> Vec<ImageId> {
+        let mut cues: Vec<_> = self
+            .channels
+            .iter()
+            .chain([&self.cutaway])
+            .flat_map(|cues| {
+                let first = cues.partition_point(|cue| cue.time <= start).saturating_sub(1);
+                &cues[first..cues.partition_point(|cue| cue.time <= end)]
+            })
+            .collect();
+        cues.sort_by(|a, b| a.time.total_cmp(&b.time));
+
+        let clips = cues.into_iter().filter_map(|cue| cue.play).map(|play| &self.clips[play.clip.0]);
+        clips.flat_map(Clip::images).collect()
+    }
+
     fn channel_at(&self, cues: &[Cue], time: f64) -> Vec<Quad> {
         let Some(cue) = cues[..cues.partition_point(|cue| cue.time <= time)].last() else {
             return Vec::new();
@@ -269,6 +290,15 @@ impl Clip {
                 end: None,
             }],
         }
+    }
+
+    fn images(&self) -> impl Iterator<Item = ImageId> {
+        let pictures = self.layers.iter().flat_map(|layer| match &layer.content {
+            Content::Fill => &[],
+            Content::Pictures(pictures) => pictures.as_slice(),
+        });
+
+        pictures.flatten().map(|picture| picture.image)
     }
 
     fn frame_at(&self, elapsed: f64, repeat: Repeat) -> Option<Frame> {

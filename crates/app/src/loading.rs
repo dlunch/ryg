@@ -9,13 +9,15 @@ use std::{
 
 use anyhow::anyhow;
 use bevy::{asset::RenderAssetUsages, prelude::*, sprite::Anchor, text::TextBounds};
+use ryg_animation::{Animation, Decoder};
 use ryg_chart::{Chart, ChartInfo};
 use ryg_loader::Cover;
 use ryg_session::Settings;
 
 use crate::{
     Act, DETAIL_COLOR, Game, ListedChart, Options, Screen, Stage, WINDOW_SIZE,
-    animation::{self, AnimationMaterial, DecodedAnimation, Playback},
+    animation::{self, AnimationMaterial, Playback},
+    image_source::ImageSource,
     title_font,
 };
 
@@ -31,7 +33,7 @@ pub type LoadChart = fn(&Path, usize, &dyn Fn(Cover)) -> anyhow::Result<Chart>;
 
 enum DecodedCover {
     Picture(Image),
-    Scene(DecodedAnimation),
+    Scene(Arc<Animation>, ImageSource),
 }
 
 /// A song that is being loaded.
@@ -69,14 +71,17 @@ impl Loader {
         thread::spawn(move || {
             let show = |cover| {
                 let cover = match cover {
-                    Cover::Picture(data) => match animation::decode(&data) {
+                    Cover::Picture(data) => match ryg_animation::decode_image(&data) {
                         Ok(image) => DecodedCover::Picture(Image::from_dynamic(image, true, RenderAssetUsages::RENDER_WORLD)),
                         Err(error) => {
                             warn!("the picture of the song is left out: {error}");
                             return;
                         }
                     },
-                    Cover::Scene(scene) => DecodedCover::Scene(DecodedAnimation::new(scene.into())),
+                    Cover::Scene(scene) => {
+                        let scene = Arc::new(scene);
+                        DecodedCover::Scene(scene.clone(), ImageSource::prepared(Decoder::new(scene), 0.0))
+                    }
                 };
                 *loading.cover.lock().expect("nothing panics with it") = Some(cover);
             };
@@ -174,14 +179,13 @@ fn show_cover(
                 Transform::from_xyz(0.0, (WINDOW_SIZE.y - PICTURE_AREA.y) / 2.0, 0.0),
             ));
         }
-        Some(DecodedCover::Scene(scene)) => {
+        Some(DecodedCover::Scene(scene, source)) => {
             for description in descriptions {
                 commands.entity(description).despawn();
             }
-            let animation = scene.add_to(&mut images);
             commands.spawn((
                 DespawnOnExit(Screen::Loading),
-                animation.play(0.0, WINDOW_SIZE, &mut images, &mut meshes, &mut materials),
+                animation::play(scene, source, 0.0, WINDOW_SIZE, &mut images, &mut meshes, &mut materials),
             ));
         }
         None => {}

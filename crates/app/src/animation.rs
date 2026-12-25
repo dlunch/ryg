@@ -1,10 +1,10 @@
 //! Draws animations. Their colors are blended as they are stored in image files, which a camera of bevy cannot do on WebGL2. So a render pass of its
 //! own draws into an image, and a material shows that on the screen.
 
-use std::{array, io::Cursor, sync::Arc};
+use std::{array, collections::BTreeMap, sync::Arc};
 
 use bevy::{
-    asset::{RenderAssetUsages, embedded_asset, load_embedded_asset},
+    asset::{AssetEventSystems, RenderAssetUsages, embedded_asset, load_embedded_asset},
     core_pipeline::schedule::camera_driver,
     mesh::{VertexBufferLayout, VertexFormat},
     prelude::*,
@@ -25,8 +25,9 @@ use bevy::{
     shader::ShaderRef,
     sprite_render::{Material2d, Material2dPlugin},
 };
-use image::{DynamicImage, ImageReader, ImageResult, Limits};
-use ryg_animation::{Animation, Blend, Factor, Filter, ImageFile, MAX_IMAGE_SIZE, Quad};
+use ryg_animation::{Animation, Blend, Change, Factor, Filter, ImageId, Quad};
+
+use crate::image_source::ImageSource;
 
 /// Colors as in image files.
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -37,83 +38,33 @@ const VERTEX_FORMATS: [VertexFormat; 3] = [VertexFormat::Float32x2, VertexFormat
 /// Corners of the two triangles of a quad.
 const TRIANGLES: [usize; 6] = [0, 1, 2, 0, 2, 3];
 
-/// Decodes a bmp, jpg or png file. Detects the format from the contents, as the names of files are not reliable.
-pub fn decode(data: &[u8]) -> ImageResult<DynamicImage> {
-    let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_SIZE);
-    limits.max_image_height = Some(MAX_IMAGE_SIZE);
-    reader.limits(limits);
-
-    reader.decode()
-}
-
-/// An animation whose pictures are ready to be drawn.
-pub struct DecodedAnimation {
+/// Shows an animation from `time` on, as large as fits into `area`.
+pub fn play(
     animation: Arc<Animation>,
-    /// `None` for those that cannot be decoded.
-    images: Vec<Option<Image>>,
-}
+    source: ImageSource,
+    time: f64,
+    area: Vec2,
+    images: &mut Assets<Image>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<AnimationMaterial>,
+) -> impl Bundle + use<> {
+    let stage = animation.stage;
+    let mut target = Image::new_target_texture(stage.x as u32, stage.y as u32, FORMAT, None);
+    target.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let target = images.add(target);
 
-impl DecodedAnimation {
-    /// Takes long.
-    pub fn new(animation: Arc<Animation>) -> Self {
-        let decode = |file: &ImageFile| {
-            let image = decode(&file.contents).inspect_err(|error| warn!("a picture of an animation is left out: {error}"));
-            let mut image = image.ok()?.into_rgba8();
-            if file.is_black_transparent {
-                for pixel in image.pixels_mut().filter(|pixel| pixel.0[..3] == [0; 3]) {
-                    pixel.0[3] = 0;
-                }
-            }
-            Some(Image::from_dynamic(image.into(), false, RenderAssetUsages::RENDER_WORLD))
-        };
-        let images = animation.images.iter().map(decode).collect();
-
-        Self { animation, images }
-    }
-
-    pub fn add_to(self, images: &mut Assets<Image>) -> DrawableAnimation {
-        DrawableAnimation {
-            animation: self.animation,
-            images: self.images.into_iter().map(|image| image.map(|image| images.add(image))).collect(),
-        }
-    }
-}
-
-/// An animation whose pictures are where they are drawn from.
-#[derive(Clone)]
-pub struct DrawableAnimation {
-    animation: Arc<Animation>,
-    images: Arc<[Option<Handle<Image>>]>,
-}
-
-impl DrawableAnimation {
-    /// Shows the animation from `time` on, as large as fits into `area`.
-    pub fn play(
-        &self,
-        time: f64,
-        area: Vec2,
-        images: &mut Assets<Image>,
-        meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<AnimationMaterial>,
-    ) -> impl Bundle + use<> {
-        let stage = self.animation.stage;
-        let mut target = Image::new_target_texture(stage.x as u32, stage.y as u32, FORMAT, None);
-        target.asset_usage = RenderAssetUsages::RENDER_WORLD;
-        let target = images.add(target);
-
-        (
-            Playback {
-                time,
-                is_cut_away: false,
-                animation: self.clone(),
-                target: target.clone(),
-            },
-            Mesh2d(meshes.add(Rectangle::from_size(stage * (area / stage).min_element()))),
-            MeshMaterial2d(materials.add(AnimationMaterial { image: target })),
-        )
-    }
+    (
+        Playback {
+            time,
+            is_cut_away: false,
+            animation,
+            source,
+            images: BTreeMap::new(),
+            target: target.clone(),
+        },
+        Mesh2d(meshes.add(Rectangle::from_size(stage * (area / stage).min_element()))),
+        MeshMaterial2d(materials.add(AnimationMaterial { image: target })),
+    )
 }
 
 /// An animation on the screen. There is one at most.
@@ -122,7 +73,10 @@ pub struct Playback {
     /// In seconds.
     pub time: f64,
     pub is_cut_away: bool,
-    animation: DrawableAnimation,
+    animation: Arc<Animation>,
+    source: ImageSource,
+    /// Those that are there to be drawn.
+    images: BTreeMap<ImageId, Handle<Image>>,
     target: Handle<Image>,
 }
 
@@ -166,7 +120,8 @@ struct QuadPipeline {
 pub fn add_to(app: &mut App) {
     embedded_asset!(app, "quads.wesl");
     embedded_asset!(app, "animation_material.wesl");
-    app.add_plugins(Material2dPlugin::<AnimationMaterial>::default());
+    app.add_plugins(Material2dPlugin::<AnimationMaterial>::default())
+        .add_systems(PostUpdate, take_images.before(AssetEventSystems));
 
     app.sub_app_mut(RenderApp)
         .insert_resource(Drawing {
@@ -178,6 +133,22 @@ pub fn add_to(app: &mut App) {
         .add_systems(RenderStartup, create_pipeline)
         .add_systems(ExtractSchedule, extract)
         .add_systems(RenderGraph, draw.before(camera_driver));
+}
+
+fn take_images(playback: Option<Single<&mut Playback>>, mut images: ResMut<Assets<Image>>) {
+    let Some(mut playback) = playback else { return };
+    let time = playback.time;
+    for (id, change) in playback.source.changes(time) {
+        match change {
+            Change::Show(image) => {
+                let image = Image::from_dynamic(image.into(), false, RenderAssetUsages::RENDER_WORLD);
+                playback.images.insert(id, images.add(image));
+            }
+            Change::Drop => {
+                playback.images.remove(&id);
+            }
+        }
+    }
 }
 
 fn create_pipeline(mut commands: Commands, assets: Res<AssetServer>, device: Res<RenderDevice>) {
@@ -258,7 +229,7 @@ fn extract(playback: Extract<Option<Single<&Playback>>>, mut drawing: ResMut<Dra
     drawing.vertices.clear();
     let Some(playback) = &*playback else { return };
 
-    let DrawableAnimation { animation, images } = &playback.animation;
+    let animation = &playback.animation;
     let mut quads = if playback.is_cut_away {
         animation.cutaway_at(playback.time)
     } else {
@@ -271,7 +242,7 @@ fn extract(playback: Extract<Option<Single<&Playback>>>, mut drawing: ResMut<Dra
         let image = match quad.image {
             // White.
             None => AssetId::default(),
-            Some(image) => match &images[image.0] {
+            Some(image) => match playback.images.get(&image) {
                 Some(image) => image.id(),
                 None => continue,
             },
