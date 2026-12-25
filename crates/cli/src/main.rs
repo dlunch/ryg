@@ -30,6 +30,8 @@ struct Args {
 }
 
 fn main() -> anyhow::Result<impl Termination> {
+    ryg_app::init_logging();
+
     let args = Args::parse();
     if !(0.0..=1.0).contains(&args.volume) {
         bail!("--volume must be between 0 and 1");
@@ -63,7 +65,7 @@ fn main() -> anyhow::Result<impl Termination> {
         soundfont,
     };
 
-    Ok(ryg_app::run(chart, options)?)
+    Ok(ryg_app::app(chart, options)?.run())
 }
 
 /// Reads `name`, a path relative to `directory` as written in a chart. Charts are downloaded content; as each component is
