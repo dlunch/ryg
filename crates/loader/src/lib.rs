@@ -11,6 +11,8 @@ pub enum Error {
     #[error(transparent)]
     Bms(#[from] ryg_bms::Error),
     #[error(transparent)]
+    Dmtr(#[from] ryg_dmtr::Error),
+    #[error(transparent)]
     O2jam(#[from] ryg_o2jam::Error),
     #[error(transparent)]
     Vos(#[from] ryg_vos::Error),
@@ -24,6 +26,7 @@ pub fn load(file_name: &str, data: &[u8], read_file: &dyn Fn(&str) -> io::Result
     Ok(match extension.as_str() {
         "bms" | "bme" | "bml" | "pms" => ryg_bms::load(data, read_file)?,
         "ojn" => ryg_o2jam::load(data, read_file)?,
+        "pak" => ryg_dmtr::load(file_name, data, read_file)?,
         "vos" => ryg_vos::load(data)?,
         _ => return Err(Error::UnsupportedExtension(extension)),
     })

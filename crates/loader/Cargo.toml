@@ -9,5 +9,6 @@ thiserror = { workspace = true }
 
 ryg-bms = { workspace = true }
 ryg-chart = { workspace = true }
+ryg-dmtr = { workspace = true }
 ryg-o2jam = { workspace = true }
 ryg-vos = { workspace = true }
