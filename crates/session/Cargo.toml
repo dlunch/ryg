@@ -1,0 +1,12 @@
+[package]
+name = "ryg-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+web-time = { workspace = true }
+
+ryg-audio = { workspace = true }
+ryg-chart = { workspace = true }
+ryg-player = { workspace = true }

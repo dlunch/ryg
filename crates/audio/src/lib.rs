@@ -13,7 +13,7 @@ use std::{
 };
 
 use cpal::{
-    BufferSize, OutputCallbackInfo, SampleRate, Stream, StreamConfig, StreamInstant, SupportedBufferSize,
+    BufferSize, OutputCallbackInfo, OutputStreamTimestamp, SampleRate, Stream, StreamConfig, SupportedBufferSize,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
@@ -51,14 +51,11 @@ pub enum Error {
     Output(#[from] cpal::Error),
 }
 
-/// What the latest device callback rendered.
+/// State as of the latest device callback.
 #[derive(Clone, Copy)]
 struct Progress {
-    /// First frame of the rendered buffer.
-    frame: u64,
-    /// When the device plays that frame.
-    playback: StreamInstant,
-    /// Whether nothing is left to play after the buffer.
+    clock: Clock,
+    /// Whether nothing is left to play after the buffer it rendered.
     idle: bool,
 }
 
@@ -67,8 +64,8 @@ pub struct Audio {
     stream: Stream,
     sample_rate: SampleRate,
     actions: Sender<Action>,
+    /// `None` until the output has started.
     progress: Arc<Mutex<Option<Progress>>>,
-    clock: Clock,
 }
 
 impl Audio {
@@ -112,19 +109,23 @@ impl Audio {
         let (actions, requested_actions) = mpsc::channel();
         let progress = Arc::new(Mutex::new(None));
         let callback_progress = progress.clone();
+        let mut clock = None;
         let stream = device.build_output_stream(
             config,
             move |out: &mut [f32], info: &OutputCallbackInfo| {
                 for action in requested_actions.try_iter() {
                     mixer.perform(action);
                 }
-                let frame = mixer.frame();
+                // Measured here, as the clock of a browser advances in steps, just before it calls back.
+                let OutputStreamTimestamp { callback, playback } = info.timestamp();
+                let queued = playback.duration_since(callback).as_secs_f64();
+                let position = mixer.frame() as f64 / f64::from(sample_rate) - queued;
+                let clock = clock.insert(Clock::follow(clock, position, Instant::now()));
                 mixer.render(out.as_chunks_mut().0);
                 // The callback must not wait; when the reader holds the lock, the next callback brings it up to date.
                 if let Ok(mut progress) = callback_progress.try_lock() {
                     *progress = Some(Progress {
-                        frame,
-                        playback: info.timestamp().playback,
+                        clock: *clock,
                         idle: mixer.is_idle(),
                     });
                 }
@@ -138,7 +139,6 @@ impl Audio {
             sample_rate,
             actions,
             progress,
-            clock: Clock::new(),
         })
     }
 
@@ -146,17 +146,12 @@ impl Audio {
         Ok(self.stream.play()?)
     }
 
-    /// Song time in seconds from the start of the chart, negative during the lead-in: the position being heard now, so it
-    /// already includes the output latency. Never goes back.
-    pub fn time(&mut self) -> f64 {
-        let Some(Progress { frame, playback, .. }) = *self.progress.lock().expect("the callback does not panic") else {
-            return -LEAD_IN.as_secs_f64();
-        };
-        let now = self.stream.now();
-        let since_playback = now.duration_since(playback).as_secs_f64() - playback.duration_since(now).as_secs_f64();
-        let position = frame as f64 / f64::from(self.sample_rate) + since_playback;
+    /// The position in seconds from the start of the chart that is heard at `at`, negative during the lead-in. As it is what is
+    /// heard, it already includes the output latency.
+    pub fn time_at(&self, at: Instant) -> f64 {
+        let progress = *self.progress.lock().expect("the callback does not panic");
 
-        self.clock.follow(position, Instant::now()) - LEAD_IN.as_secs_f64()
+        progress.map_or(0.0, |progress| progress.clock.position_at(at)) - LEAD_IN.as_secs_f64()
     }
 
     /// Whether the bgm is over and every voice has ended.
@@ -188,34 +183,29 @@ impl Audio {
     }
 }
 
-/// Follows the position reported by the device, which may advance in steps (by 10 ms in browsers) or jitter, with the
-/// steady pace of the monotonic clock.
+/// Maps moments to positions in the output. The position reported by the device may jitter, so it is followed with the steady
+/// pace of the monotonic clock.
+#[derive(Clone, Copy)]
 struct Clock {
-    origin: Instant,
-    /// Position minus monotonic time, and the monotonic time it was updated at.
-    offset: Option<(f64, f64)>,
+    /// `position` was heard at `updated`.
     position: f64,
+    updated: Instant,
 }
 
 impl Clock {
-    fn new() -> Self {
-        Self {
-            origin: Instant::now(),
-            offset: None,
-            position: 0.0,
-        }
+    /// The clock after the device has reported to be at `reported` at the moment `now`.
+    fn follow(previous: Option<Self>, reported: f64, now: Instant) -> Self {
+        let position = previous.map_or(reported, |clock| {
+            let expected = clock.position_at(now);
+            let elapsed = now.duration_since(clock.updated).as_secs_f64();
+            expected + (reported - expected) * (1.0 - (-elapsed / CLOCK_SETTLING.as_secs_f64()).exp())
+        });
+
+        Self { position, updated: now }
     }
 
-    fn follow(&mut self, reported: f64, now: Instant) -> f64 {
-        let now = now.duration_since(self.origin).as_secs_f64();
-        let target = reported - now;
-        let offset = self.offset.map_or(target, |(offset, updated)| {
-            offset + (target - offset) * (1.0 - (-(now - updated) / CLOCK_SETTLING.as_secs_f64()).exp())
-        });
-        self.offset = Some((offset, now));
-        self.position = self.position.max(now + offset);
-
-        self.position
+    fn position_at(&self, at: Instant) -> f64 {
+        self.position + at.saturating_duration_since(self.updated).as_secs_f64() - self.updated.saturating_duration_since(at).as_secs_f64()
     }
 }
 
@@ -277,34 +267,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clock_advances_evenly_over_a_position_reported_in_steps() {
-        let mut clock = Clock::new();
-        let start = clock.origin;
-        let step = 0.010;
+    fn clock_runs_evenly_through_jittering_reports() {
+        let start = Instant::now();
+        let period = 0.010;
 
-        // Read every 7 ms, starting 3 s into the stream.
-        let times: Vec<f64> = (0..1000)
-            .map(|read| {
-                let elapsed = f64::from(read) * 0.007;
-                let reported = 3.0 + (elapsed / step).floor() * step;
-                clock.follow(reported, start + Duration::from_secs_f64(elapsed))
-            })
-            .collect();
+        // The device reports each period of 10 ms by turns 2 ms early and late, starting 3 s into the stream.
+        let mut clock = None;
+        for callback in 0..1000 {
+            let elapsed = f64::from(callback) * period;
+            let jitter = if callback % 2 == 0 { 0.002 } else { -0.002 };
+            clock = Some(Clock::follow(clock, 3.0 + elapsed + jitter, start + Duration::from_secs_f64(elapsed)));
 
-        for (read, pair) in times.windows(2).enumerate().skip(300) {
-            assert!((pair[1] - pair[0] - 0.007).abs() < 0.0003, "read {read}: {pair:?}");
+            if callback > 300 {
+                let position = clock.unwrap().position_at(start + Duration::from_secs_f64(elapsed + 0.004));
+                assert!((position - 3.0 - elapsed - 0.004).abs() < 0.0001, "callback {callback}: {position}");
+            }
         }
-        // The reported position lags the real one by half a step on average.
-        let last = 3.0 + 999.0 * 0.007;
-        assert!((last - step / 2.0 - times[999]).abs() < 0.001);
     }
 
     #[test]
-    fn clock_never_goes_back() {
-        let mut clock = Clock::new();
-        let start = clock.origin;
+    fn clock_tells_the_position_of_a_moment_before_its_last_update() {
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let clock = Clock::follow(None, 5.0, start);
+        let clock = Clock::follow(Some(clock), 6.0, start + second);
 
-        assert_eq!(clock.follow(5.0, start), 5.0);
-        assert_eq!(clock.follow(1.0, start + Duration::from_secs(1)), 5.0);
+        assert_eq!(clock.position_at(start + second / 4), 5.25);
+        assert_eq!(clock.position_at(start + second * 2), 7.0);
     }
 }

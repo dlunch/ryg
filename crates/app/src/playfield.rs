@@ -2,7 +2,7 @@ use bevy::{prelude::*, sprite::Anchor};
 use ryg_chart::Beat;
 use ryg_player::{Judgment, NoteState};
 
-use crate::{Screen, WINDOW_SIZE, song::Song};
+use crate::{Screen, Snapshot, Song, WINDOW_SIZE};
 
 const MARGIN: f32 = 20.0;
 /// Room above the lanes for the score.
@@ -59,7 +59,7 @@ pub struct FallingNote(usize);
 #[derive(Component)]
 pub struct BarLine(Beat);
 
-/// Lights up while the key of the lane is down.
+/// Lights up when the key of the lane is pressed.
 #[derive(Component)]
 pub struct LaneLight(usize);
 
@@ -126,7 +126,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         Anchor::CENTER_LEFT,
         Transform::from_xyz(MARGIN - WINDOW_SIZE.x / 2.0, header_y, TEXT_LAYER),
     ));
-    if song.is_autoplay() {
+    if song.is_autoplay {
         commands.spawn((
             DespawnOnExit(Screen::Playing),
             Text2d::new("AUTOPLAY"),
@@ -152,8 +152,8 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
     ));
 }
 
-pub fn spawn_notes(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
-    let now = song.chart.timing.beat_at(song.time);
+pub fn spawn_notes(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
+    let now = song.chart.timing.beat_at(snapshot.time);
     let width = lane_width(&song) - 2.0 * LANE_GAP;
     while let Some(note) = song.chart.notes.get(*spawned)
         && scroll.height(note.beat, now) < LANES_TOP
@@ -170,8 +170,8 @@ pub fn spawn_notes(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>,
     }
 }
 
-pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
-    let now = song.chart.timing.beat_at(song.time);
+pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
+    let now = song.chart.timing.beat_at(snapshot.time);
     while let Some(&beat) = song.chart.bar_lines.get(*spawned)
         && scroll.height(beat, now) < LANES_TOP
     {
@@ -188,13 +188,14 @@ pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, scroll: Res<Scro
 pub fn place_notes(
     mut commands: Commands,
     song: Res<Song>,
+    snapshot: Res<Snapshot>,
     scroll: Res<Scroll>,
     mut notes: Query<(Entity, &FallingNote, &mut Transform, &mut Sprite)>,
 ) {
-    let now = song.chart.timing.beat_at(song.time);
+    let now = song.chart.timing.beat_at(snapshot.time);
     for (entity, &FallingNote(index), mut transform, mut sprite) in &mut notes {
         let note = &song.chart.notes[index];
-        let state = song.player.note_state(index);
+        let state = snapshot.note_states[index];
         let mut bottom = scroll.height(note.beat, now);
         let top = note.hold_end.map_or(bottom, |end| scroll.height(end, now)).max(bottom + NOTE_HEIGHT);
         if state == NoteState::Cleared || top < LANES_BOTTOM {
@@ -213,8 +214,14 @@ pub fn place_notes(
     }
 }
 
-pub fn place_bar_lines(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>, mut bar_lines: Query<(Entity, &BarLine, &mut Transform)>) {
-    let now = song.chart.timing.beat_at(song.time);
+pub fn place_bar_lines(
+    mut commands: Commands,
+    song: Res<Song>,
+    snapshot: Res<Snapshot>,
+    scroll: Res<Scroll>,
+    mut bar_lines: Query<(Entity, &BarLine, &mut Transform)>,
+) {
+    let now = song.chart.timing.beat_at(snapshot.time);
     for (entity, &BarLine(beat), mut transform) in &mut bar_lines {
         transform.translation.y = scroll.height(beat, now);
         if transform.translation.y < LANES_BOTTOM {
@@ -223,27 +230,31 @@ pub fn place_bar_lines(mut commands: Commands, song: Res<Song>, scroll: Res<Scro
     }
 }
 
-pub fn light_lanes(song: Res<Song>, mut lights: Query<(&LaneLight, &mut Visibility)>) {
+pub fn light_lanes(snapshot: Res<Snapshot>, mut lights: Query<(&LaneLight, &mut Visibility)>) {
     for (&LaneLight(lane), mut visibility) in &mut lights {
-        visibility.set_if_neq(if song.pressed[lane] { Visibility::Inherited } else { Visibility::Hidden });
+        visibility.set_if_neq(if snapshot.lit_lanes[lane] {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
-pub fn show_score(song: Res<Song>, text: Single<&mut Text2d, With<ScoreText>>) {
+pub fn show_score(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ScoreText>>) {
     let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
-    text.set_if_neq(format!("SCORE {:07}", song.player.score()));
+    text.set_if_neq(format!("SCORE {:07}", snapshot.tally.score()));
 }
 
-pub fn show_combo(song: Res<Song>, text: Single<&mut Text2d, With<ComboText>>) {
+pub fn show_combo(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ComboText>>) {
     let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
-    let combo = song.player.combo();
+    let combo = snapshot.tally.combo();
     text.set_if_neq(if combo > 0 { combo.to_string() } else { String::new() });
 }
 
-pub fn show_judgment(song: Res<Song>, text: Single<(&mut Text2d, &mut TextColor), With<JudgmentText>>) {
+pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor), With<JudgmentText>>) {
     let (text, mut color) = text.into_inner();
     let mut text = text.map_unchanged(|text| &mut text.0);
-    let Some((judgment, _)) = song.judged.filter(|(_, time)| song.time - time < JUDGMENT_DURATION) else {
+    let Some((judgment, _)) = snapshot.judged.filter(|(_, time)| snapshot.time - time < JUDGMENT_DURATION) else {
         text.set_if_neq(String::new());
         return;
     };

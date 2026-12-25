@@ -1,16 +1,16 @@
 use bevy::prelude::*;
 use ryg_player::Judgment;
 
-use crate::{Screen, playfield::judgment_name, song::Song};
+use crate::{Screen, Snapshot, playfield::judgment_name};
 
-pub fn spawn(mut commands: Commands, song: Res<Song>) {
-    let player = &song.player;
+pub fn spawn(mut commands: Commands, snapshot: Res<Snapshot>) {
+    let tally = &snapshot.tally;
     let mut lines = vec![
-        format!("SCORE {:>9}", player.score()),
-        format!("MAX COMBO {:>5}", player.max_combo()),
+        format!("SCORE {:>9}", tally.score()),
+        format!("MAX COMBO {:>5}", tally.max_combo()),
         String::new(),
     ];
-    lines.extend(Judgment::ALL.map(|judgment| format!("{:<8}{:>7}", judgment_name(judgment), player.count(judgment))));
+    lines.extend(Judgment::ALL.map(|judgment| format!("{:<8}{:>7}", judgment_name(judgment), tally.count(judgment))));
     for line in &lines {
         info!("{line}");
     }

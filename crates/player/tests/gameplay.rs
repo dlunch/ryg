@@ -80,7 +80,7 @@ fn taps_are_judged_by_distance_from_the_note_on_either_side() {
             (4, Judgment::Perfect)
         ]
     );
-    assert_eq!(player.note_state(3), NoteState::Cleared);
+    assert_eq!(player.note_states()[3], NoteState::Cleared);
 }
 
 #[test]
@@ -89,11 +89,11 @@ fn unhit_tap_is_missed_once_its_window_has_passed() {
 
     player.advance(1.1);
     assert_eq!(judgments(&mut player), []);
-    assert_eq!(player.note_state(0), NoteState::Pending);
+    assert_eq!(player.note_states()[0], NoteState::Pending);
 
     player.advance(1.2);
     assert_eq!(judgments(&mut player), [(0, Judgment::Miss)]);
-    assert_eq!(player.note_state(0), NoteState::Failed);
+    assert_eq!(player.note_states()[0], NoteState::Failed);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn press_ahead_of_the_window_sounds_the_upcoming_note_without_judging_it() {
     player.input(press(0.5, 0));
 
     assert_eq!(player.drain_events().collect::<Vec<_>>(), [Event::Sound { note: 0 }]);
-    assert_eq!(player.note_state(0), NoteState::Pending);
+    assert_eq!(player.note_states()[0], NoteState::Pending);
 }
 
 #[test]
@@ -129,15 +129,15 @@ fn hold_kept_to_its_end_is_judged_at_head_and_end() {
     let mut player = Player::new(&chart(steady(), &[(0, 2.0, Some(4.0))]));
 
     player.input(press(1.03, 0));
-    assert_eq!(player.note_state(0), NoteState::Held);
+    assert_eq!(player.note_states()[0], NoteState::Held);
     player.advance(1.9);
     assert_eq!(judgments(&mut player), [(0, Judgment::Great)]);
 
     // Letting go after the end costs nothing.
     player.input(release(2.5, 0));
     assert_eq!(judgments(&mut player), [(0, Judgment::Perfect)]);
-    assert_eq!(player.note_state(0), NoteState::Cleared);
-    assert_eq!(player.combo(), 2);
+    assert_eq!(player.note_states()[0], NoteState::Cleared);
+    assert_eq!(player.tally().combo(), 2);
 }
 
 #[test]
@@ -153,8 +153,8 @@ fn hold_release_is_judged_by_how_early_it_is_with_wider_windows() {
         judgments(&mut player),
         [(0, Judgment::Perfect), (1, Judgment::Perfect), (0, Judgment::Miss), (1, Judgment::Great)]
     );
-    assert_eq!(player.note_state(0), NoteState::Failed);
-    assert_eq!(player.note_state(1), NoteState::Cleared);
+    assert_eq!(player.note_states()[0], NoteState::Failed);
+    assert_eq!(player.note_states()[1], NoteState::Cleared);
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn hold_with_a_missed_head_fails_as_a_whole() {
     player.input(press(1.5, 0));
 
     assert_eq!(judgments(&mut player), [(0, Judgment::Miss), (0, Judgment::Miss)]);
-    assert_eq!(player.note_state(0), NoteState::Failed);
+    assert_eq!(player.note_states()[0], NoteState::Failed);
 }
 
 #[test]
@@ -187,15 +187,15 @@ fn bad_and_miss_break_the_combo_and_score_is_the_share_of_perfect_points() {
 
     player.input(press(1.0, 0));
     player.input(press(2.03, 0));
-    assert_eq!(player.combo(), 2);
+    assert_eq!(player.tally().combo(), 2);
     player.input(press(3.12, 0));
-    assert_eq!(player.combo(), 0);
+    assert_eq!(player.tally().combo(), 0);
     player.advance(5.0);
 
-    assert_eq!(player.max_combo(), 2);
-    assert_eq!(player.count(Judgment::Miss), 1);
+    assert_eq!(player.tally().max_combo(), 2);
+    assert_eq!(player.tally().count(Judgment::Miss), 1);
     // Perfect 4 + great 3 + bad 1 + miss 0 out of 16.
-    assert_eq!(player.score(), MAX_SCORE / 2);
+    assert_eq!(player.tally().score(), MAX_SCORE / 2);
 }
 
 #[test]
@@ -221,9 +221,9 @@ fn autoplay_clears_everything_with_the_best_judgment() {
     player.advance(10.0);
 
     assert!(player.is_finished());
-    assert_eq!(player.count(Judgment::Perfect), 8);
-    assert_eq!(player.max_combo(), 8);
-    assert_eq!(player.score(), MAX_SCORE);
+    assert_eq!(player.tally().count(Judgment::Perfect), 8);
+    assert_eq!(player.tally().max_combo(), 8);
+    assert_eq!(player.tally().score(), MAX_SCORE);
 }
 
 #[test]

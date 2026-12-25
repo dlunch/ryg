@@ -1,0 +1,149 @@
+//! A song being played: chart, player and sound, driven by the moments at which things happen.
+//!
+//! Inputs are judged and heard when they are given, at the time they are stamped with. Whoever draws the game asks for a
+//! `Frame` whenever it needs one; when and how often it does has no influence on the judgments.
+
+use std::{iter::Peekable, sync::Arc, vec};
+
+use ryg_audio::Audio;
+use ryg_chart::{BgmAction, BgmEvent, Chart};
+use ryg_player::{Event, InputKind, Judgment, LaneInput, NoteState, Player, Tally};
+use web_time::Instant;
+
+pub struct Session {
+    chart: Arc<Chart>,
+    player: Player,
+    audio: Audio,
+    /// Inputs still to be made when the game plays by itself.
+    autoplay: Option<Peekable<vec::IntoIter<LaneInput>>>,
+    lanes: Vec<Lane>,
+    judged: Option<(Judgment, f64)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Lane {
+    is_down: bool,
+    /// Whether the key has gone down since the last frame, to show it even if it is up again.
+    was_pressed: bool,
+}
+
+/// What there is to see of the song at one moment.
+pub struct Frame {
+    /// Seconds from the start of the chart, negative during the lead-in.
+    pub time: f64,
+    /// Whether the key of each lane is down, or has been since the last frame.
+    pub lit_lanes: Vec<bool>,
+    /// By index into `Chart::notes`.
+    pub note_states: Vec<NoteState>,
+    /// The latest judgment and the time it was made at.
+    pub judged: Option<(Judgment, f64)>,
+    pub tally: Tally,
+    /// Whether every note has been judged and every sound has ended.
+    pub is_finished: bool,
+}
+
+impl Session {
+    /// Prepares the sound of `chart`, silent until `start`. `soundfont` is the contents of an .sf2 file, `volume` the master
+    /// volume from 0.0 to 1.0.
+    pub fn new(chart: Chart, soundfont: Option<&[u8]>, volume: f32, autoplay: bool) -> Result<Self, ryg_audio::Error> {
+        let chart = if autoplay { with_automatic_sounds(chart) } else { chart };
+
+        Ok(Self {
+            player: Player::new(&chart),
+            audio: Audio::new(&chart, soundfont, volume)?,
+            autoplay: autoplay.then(|| ryg_player::autoplay(&chart).into_iter().peekable()),
+            lanes: vec![Lane::default(); chart.lane_count.into()],
+            judged: None,
+            chart: Arc::new(chart),
+        })
+    }
+
+    pub fn chart(&self) -> &Arc<Chart> {
+        &self.chart
+    }
+
+    pub fn is_autoplay(&self) -> bool {
+        self.autoplay.is_some()
+    }
+
+    pub fn start(&self) -> Result<(), ryg_audio::Error> {
+        self.audio.start()
+    }
+
+    /// Judges the key of `lane`, which went down or up at `at`, and plays its sound. Does nothing while the game plays by
+    /// itself.
+    pub fn input(&mut self, lane: u8, kind: InputKind, at: Instant) {
+        if self.is_autoplay() {
+            return;
+        }
+
+        self.play(LaneInput {
+            time: self.audio.time_at(at),
+            lane,
+            kind,
+        });
+    }
+
+    /// Lets go of every key, for when the keyboard has been lost and nobody tells about keys anymore.
+    pub fn release_all(&mut self, at: Instant) {
+        for lane in 0..self.chart.lane_count {
+            self.input(lane, InputKind::Release, at);
+        }
+    }
+
+    pub fn frame(&mut self, at: Instant) -> Frame {
+        let time = self.audio.time_at(at);
+        while let Some(input) = self.autoplay.as_mut().and_then(|inputs| inputs.next_if(|input| input.time <= time)) {
+            self.play(input);
+        }
+        self.player.advance(time);
+        self.handle_events(time);
+
+        Frame {
+            time,
+            lit_lanes: self
+                .lanes
+                .iter_mut()
+                .map(|lane| std::mem::take(&mut lane.was_pressed) || lane.is_down)
+                .collect(),
+            note_states: self.player.note_states().to_vec(),
+            judged: self.judged,
+            tally: self.player.tally().clone(),
+            is_finished: self.player.is_finished() && self.audio.is_finished(),
+        }
+    }
+
+    fn play(&mut self, input: LaneInput) {
+        let lane = &mut self.lanes[usize::from(input.lane)];
+        lane.is_down = input.kind == InputKind::Press;
+        lane.was_pressed |= lane.is_down;
+
+        self.player.input(input);
+        self.handle_events(input.time);
+    }
+
+    fn handle_events(&mut self, time: f64) {
+        for event in self.player.drain_events() {
+            match event {
+                Event::Judged { judgment, .. } => self.judged = Some((judgment, time)),
+                Event::Sound { note } => self.audio.play(&self.chart.notes[note], &self.chart.timing),
+                Event::SoundCut { note } => self.audio.cut(&self.chart.notes[note]),
+            }
+        }
+    }
+}
+
+/// Moves the sounds of the notes to the bgm. Nobody's key press has to be heard at once when the game plays by itself, so the
+/// sounds can start at the exact time of their notes.
+fn with_automatic_sounds(mut chart: Chart) -> Chart {
+    let sounds = chart.notes.iter_mut().filter_map(|note| {
+        Some(BgmEvent {
+            beat: note.beat,
+            action: BgmAction::Play(note.sound.take()?),
+        })
+    });
+    chart.bgm.extend(sounds);
+    chart.bgm.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
+
+    chart
+}

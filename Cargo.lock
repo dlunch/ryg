@@ -4707,7 +4707,9 @@ dependencies = [
  "ryg-audio",
  "ryg-chart",
  "ryg-player",
+ "ryg-session",
  "thiserror 2.0.24",
+ "web-time",
 ]
 
 [[package]]
@@ -4790,6 +4792,16 @@ name = "ryg-player"
 version = "0.1.0"
 dependencies = [
  "ryg-chart",
+]
+
+[[package]]
+name = "ryg-session"
+version = "0.1.0"
+dependencies = [
+ "ryg-audio",
+ "ryg-chart",
+ "ryg-player",
+ "web-time",
 ]
 
 [[package]]

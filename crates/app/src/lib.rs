@@ -1,20 +1,27 @@
-//! The game window: feeds the keyboard to the player and draws the playfield, both at the time told by the audio output.
+//! The game window: feeds the keyboard to the session and draws what the session tells about the song.
 
 mod key_bindings;
 mod playfield;
 mod result_screen;
-mod song;
+
+use std::sync::{Arc, Mutex};
 
 use bevy::{
     camera::ScalingMode,
+    input::{
+        ButtonState,
+        keyboard::{KeyboardFocusLost, KeyboardInput},
+    },
     log::LogPlugin,
     prelude::*,
     window::{PresentMode, WindowResolution},
 };
-use ryg_audio::Audio;
 use ryg_chart::Chart;
+use ryg_player::InputKind;
+use ryg_session::{Frame, Session};
+use web_time::Instant;
 
-use crate::song::Song;
+use crate::key_bindings::LaneKey;
 
 const WINDOW_SIZE: Vec2 = Vec2::new(600.0, 720.0);
 
@@ -43,6 +50,18 @@ enum Screen {
     Result,
 }
 
+/// What stays the same throughout a song.
+#[derive(Resource)]
+struct Song {
+    chart: Arc<Chart>,
+    keys: &'static [LaneKey],
+    is_autoplay: bool,
+}
+
+/// The song as of the current frame. The session itself is out of reach for everything that draws.
+#[derive(Resource, Deref)]
+struct Snapshot(Frame);
+
 /// Sends the log of this process to the terminal or the browser console. To be called once, however many games are played.
 pub fn init_logging() {
     App::new().add_plugins(LogPlugin::default());
@@ -61,8 +80,14 @@ pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
         ..default()
     };
 
-    let chart = if options.autoplay { song::with_automatic_sounds(chart) } else { chart };
-    let audio = Audio::new(&chart, options.soundfont.as_deref(), options.volume)?;
+    let mut session = Session::new(chart, options.soundfont.as_deref(), options.volume, options.autoplay)?;
+    let song = Song {
+        chart: session.chart().clone(),
+        keys,
+        is_autoplay: options.autoplay,
+    };
+    let snapshot = Snapshot(session.frame(Instant::now()));
+    let session = Arc::new(Mutex::new(session));
 
     // Creates the event loop, of which a browser page can have another only after the previous one has run. Everything that
     // can fail is done by now.
@@ -71,11 +96,12 @@ pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
         primary_window: Some(window),
         ..default()
     }))
-    .insert_resource(Song::new(chart, audio, keys, options.autoplay))
+    .insert_resource(song)
+    .insert_resource(snapshot)
     .insert_resource(playfield::Scroll::new(options.speed))
     .insert_resource(ClearColor(Color::srgb(0.03, 0.03, 0.05)))
     .init_state::<Screen>()
-    .add_systems(Startup, (spawn_camera, song::start))
+    .add_systems(Startup, (spawn_camera, start(session.clone())))
     .add_systems(OnEnter(Screen::Playing), playfield::spawn)
     .add_systems(OnEnter(Screen::Result), result_screen::spawn)
     .add_systems(
@@ -83,7 +109,8 @@ pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
         (
             exit_on_escape,
             (
-                song::play,
+                read_keys(session.clone()),
+                take_snapshot(session),
                 playfield::spawn_notes,
                 playfield::spawn_bar_lines,
                 playfield::place_notes,
@@ -92,7 +119,7 @@ pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
                 playfield::show_score,
                 playfield::show_combo,
                 playfield::show_judgment,
-                song::finish,
+                finish,
             )
                 .chain()
                 .run_if(in_state(Screen::Playing)),
@@ -113,6 +140,41 @@ fn spawn_camera(mut commands: Commands) {
             ..OrthographicProjection::default_2d()
         }),
     ));
+}
+
+fn start(session: Arc<Mutex<Session>>) -> impl Fn() -> Result {
+    move || Ok(session.lock().expect("a panic ends the game").start()?)
+}
+
+fn read_keys(session: Arc<Mutex<Session>>) -> impl FnMut(Res<Song>, MessageReader<KeyboardInput>, MessageReader<KeyboardFocusLost>) {
+    move |song, mut key_events, mut focus_losses| {
+        let mut session = session.lock().expect("a panic ends the game");
+        let now = Instant::now();
+        for event in key_events.read().filter(|event| !event.repeat) {
+            let Some(lane) = song.keys.iter().position(|(key, _)| *key == event.key_code) else {
+                continue;
+            };
+            let kind = match event.state {
+                ButtonState::Pressed => InputKind::Press,
+                ButtonState::Released => InputKind::Release,
+            };
+            session.input(lane as u8, kind, now);
+        }
+        // The window is not told about keys released while it has no focus.
+        if focus_losses.read().count() > 0 {
+            session.release_all(now);
+        }
+    }
+}
+
+fn take_snapshot(session: Arc<Mutex<Session>>) -> impl FnMut(ResMut<Snapshot>) {
+    move |mut snapshot| snapshot.0 = session.lock().expect("a panic ends the game").frame(Instant::now())
+}
+
+fn finish(snapshot: Res<Snapshot>, mut screen: ResMut<NextState<Screen>>) {
+    if snapshot.is_finished {
+        screen.set(Screen::Result);
+    }
 }
 
 fn exit_on_escape(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {

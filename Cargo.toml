@@ -49,6 +49,7 @@ ryg-dmtr = { path = "crates/dmtr" }
 ryg-loader = { path = "crates/loader" }
 ryg-o2jam = { path = "crates/o2jam" }
 ryg-player = { path = "crates/player" }
+ryg-session = { path = "crates/session" }
 ryg-vos = { path = "crates/vos" }
 
 # Unoptimized, decoding the samples of a chart takes tens of seconds instead of one.

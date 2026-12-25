@@ -1,7 +1,8 @@
 //! Engine-independent gameplay: judges timestamped lane input against a chart.
 //!
 //! Times are seconds from the start of the chart, as produced by `ryg_chart::Timing::time_at`. The player has no clock of
-//! its own; the caller feeds it inputs and song time in non-decreasing order.
+//! its own; the caller feeds it inputs in the order of their times. An input is judged at its own time even when the song has
+//! already been advanced past it, unless its note has been missed by then.
 
 use ryg_chart::Chart;
 
@@ -107,12 +108,18 @@ pub struct Player {
     times: Vec<NoteTime>,
     states: Vec<NoteState>,
     lanes: Vec<Lane>,
+    tally: Tally,
+    events: Vec<Event>,
+}
+
+/// The judgments made so far and what they add up to.
+#[derive(Clone)]
+pub struct Tally {
     combo: u32,
     max_combo: u32,
     counts: [u32; Judgment::ALL.len()],
     /// Number of judgments a full play of the chart produces: one per tap, two per hold.
     total_judgments: u32,
-    events: Vec<Event>,
 }
 
 impl Player {
@@ -137,10 +144,12 @@ impl Player {
             states: vec![NoteState::Pending; times.len()],
             times,
             lanes,
-            combo: 0,
-            max_combo: 0,
-            counts: [0; Judgment::ALL.len()],
-            total_judgments,
+            tally: Tally {
+                combo: 0,
+                max_combo: 0,
+                counts: [0; Judgment::ALL.len()],
+                total_judgments,
+            },
             events: Vec::new(),
         }
     }
@@ -219,10 +228,33 @@ impl Player {
         self.lanes.iter().all(|lane| lane.front == lane.notes.len())
     }
 
-    pub fn note_state(&self, note: usize) -> NoteState {
-        self.states[note]
+    /// By index into `Chart::notes`.
+    pub fn note_states(&self) -> &[NoteState] {
+        &self.states
     }
 
+    pub fn tally(&self) -> &Tally {
+        &self.tally
+    }
+
+    fn front(&self, lane: usize) -> Option<usize> {
+        let lane = &self.lanes[lane];
+        lane.notes.get(lane.front).copied()
+    }
+
+    fn finish(&mut self, lane: usize, state: NoteState) {
+        let lane = &mut self.lanes[lane];
+        self.states[lane.notes[lane.front]] = state;
+        lane.front += 1;
+    }
+
+    fn judge(&mut self, note: usize, judgment: Judgment) {
+        self.tally.add(judgment);
+        self.events.push(Event::Judged { note, judgment });
+    }
+}
+
+impl Tally {
     pub fn combo(&self) -> u32 {
         self.combo
     }
@@ -249,22 +281,10 @@ impl Player {
         (points * u64::from(MAX_SCORE) / max_points) as u32
     }
 
-    fn front(&self, lane: usize) -> Option<usize> {
-        let lane = &self.lanes[lane];
-        lane.notes.get(lane.front).copied()
-    }
-
-    fn finish(&mut self, lane: usize, state: NoteState) {
-        let lane = &mut self.lanes[lane];
-        self.states[lane.notes[lane.front]] = state;
-        lane.front += 1;
-    }
-
-    fn judge(&mut self, note: usize, judgment: Judgment) {
+    fn add(&mut self, judgment: Judgment) {
         self.counts[judgment as usize] += 1;
         self.combo = if judgment.breaks_combo() { 0 } else { self.combo + 1 };
         self.max_combo = self.max_combo.max(self.combo);
-        self.events.push(Event::Judged { note, judgment });
     }
 }
 
