@@ -2,7 +2,7 @@
 
 mod timing;
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 pub use midly::{
     MidiMessage,
@@ -27,6 +27,15 @@ pub struct Chart {
     pub bar_lines: Vec<Beat>,
     /// Audio file contents (wav, ogg, mp3, ...) by id; the container is detected from the bytes.
     pub samples: HashMap<SampleId, Arc<[u8]>>,
+}
+
+impl fmt::Display for Chart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.artist.is_empty() {
+            write!(f, "{} - ", self.artist)?;
+        }
+        write!(f, "{} [{}]", self.title, self.name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

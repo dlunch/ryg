@@ -8,6 +8,19 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "bevy_log",
+    "bevy_sprite_render",
+    "bevy_state",
+    "bevy_text",
+    "bevy_winit",
+    "default_font",
+    "keyboard",
+    "multi_threaded",
+    "wayland",
+    "webgl2",
+    "x11",
+] }
 cpal = "0.18.2"
 crc32fast = { version = "1", default-features = false }
 encoding_rs = "0.8"
@@ -22,6 +35,7 @@ tracing = "0.1"
 web-time = "1"
 zerocopy = { version = "0.8", features = ["derive"] }
 
+ryg-app = { path = "crates/app" }
 ryg-audio = { path = "crates/audio" }
 ryg-bms = { path = "crates/bms" }
 ryg-chart = { path = "crates/chart" }

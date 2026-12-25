@@ -1,0 +1,13 @@
+[package]
+name = "ryg-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+thiserror = { workspace = true }
+
+ryg-audio = { workspace = true }
+ryg-chart = { workspace = true }
+ryg-player = { workspace = true }

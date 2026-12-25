@@ -1,0 +1,266 @@
+use bevy::{prelude::*, sprite::Anchor};
+use ryg_chart::Beat;
+use ryg_player::{Judgment, NoteState};
+
+use crate::{Screen, WINDOW_SIZE, song::Song};
+
+const MARGIN: f32 = 20.0;
+/// Room above the lanes for the score.
+const HEADER_HEIGHT: f32 = 48.0;
+const LANES_TOP: f32 = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT;
+const LANES_BOTTOM: f32 = -WINDOW_SIZE.y / 2.0;
+/// Where notes are to be hit.
+const JUDGMENT_LINE: f32 = LANES_BOTTOM + 100.0;
+const MAX_LANE_WIDTH: f32 = 64.0;
+const LANE_GAP: f32 = 2.0;
+const NOTE_HEIGHT: f32 = 14.0;
+
+/// Beats in view above the judgment line at normal speed: one 4/4 measure, as in the arcade games.
+const VISIBLE_BEATS: f64 = 4.0;
+
+/// Seconds a judgment stays on the screen.
+const JUDGMENT_DURATION: f64 = 0.5;
+
+// Drawing order.
+const LANE_LAYER: f32 = 0.0;
+const LIGHT_LAYER: f32 = 1.0;
+const BAR_LINE_LAYER: f32 = 2.0;
+const NOTE_LAYER: f32 = 3.0;
+const JUDGMENT_LINE_LAYER: f32 = 4.0;
+const TEXT_LAYER: f32 = 5.0;
+
+const LANE_COLORS: [Color; 2] = [Color::srgb(0.09, 0.09, 0.13), Color::srgb(0.12, 0.12, 0.17)];
+const NOTE_COLORS: [Color; 2] = [Color::srgb(0.25, 0.75, 0.70), Color::srgb(0.95, 0.70, 0.30)];
+const FAILED_NOTE_COLOR: Color = Color::srgb(0.30, 0.30, 0.34);
+
+/// Turns distances in beats into distances on the screen.
+#[derive(Resource)]
+pub struct Scroll {
+    height_per_beat: f64,
+}
+
+impl Scroll {
+    pub fn new(speed: f32) -> Self {
+        Self {
+            height_per_beat: f64::from(speed) * f64::from(LANES_TOP - JUDGMENT_LINE) / VISIBLE_BEATS,
+        }
+    }
+
+    /// Height at which `beat` is while the song is at `now`.
+    fn height(&self, beat: Beat, now: Beat) -> f32 {
+        JUDGMENT_LINE + ((beat - now).0 * self.height_per_beat) as f32
+    }
+}
+
+/// Index into `Chart::notes`.
+#[derive(Component)]
+pub struct FallingNote(usize);
+
+#[derive(Component)]
+pub struct BarLine(Beat);
+
+/// Lights up while the key of the lane is down.
+#[derive(Component)]
+pub struct LaneLight(usize);
+
+#[derive(Component)]
+pub struct ScoreText;
+
+#[derive(Component)]
+pub struct ComboText;
+
+#[derive(Component)]
+pub struct JudgmentText;
+
+fn lane_width(song: &Song) -> f32 {
+    ((WINDOW_SIZE.x - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
+}
+
+/// Centre of a lane.
+fn lane_x(song: &Song, lane: usize) -> f32 {
+    (lane as f32 - (song.keys.len() - 1) as f32 / 2.0) * lane_width(song)
+}
+
+pub fn spawn(mut commands: Commands, song: Res<Song>) {
+    let lane_width = lane_width(&song);
+    for (lane, (_, key_name)) in song.keys.iter().enumerate() {
+        let x = lane_x(&song, lane);
+        commands.spawn((
+            DespawnOnExit(Screen::Playing),
+            Sprite::from_color(LANE_COLORS[lane % 2], Vec2::new(lane_width - LANE_GAP, LANES_TOP - LANES_BOTTOM)),
+            Anchor::BOTTOM_CENTER,
+            Transform::from_xyz(x, LANES_BOTTOM, LANE_LAYER),
+        ));
+        commands.spawn((
+            DespawnOnExit(Screen::Playing),
+            LaneLight(lane),
+            Sprite::from_color(
+                Color::srgba(1.0, 1.0, 1.0, 0.03),
+                Vec2::new(lane_width - LANE_GAP, LANES_TOP - LANES_BOTTOM),
+            ),
+            Anchor::BOTTOM_CENTER,
+            Transform::from_xyz(x, LANES_BOTTOM, LIGHT_LAYER),
+            Visibility::Hidden,
+        ));
+        commands.spawn((
+            DespawnOnExit(Screen::Playing),
+            Text2d::new(*key_name),
+            TextFont::from_font_size(16.0),
+            TextColor(Color::srgb(0.6, 0.6, 0.65)),
+            Transform::from_xyz(x, (JUDGMENT_LINE + LANES_BOTTOM) / 2.0, TEXT_LAYER),
+        ));
+    }
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        Sprite::from_color(Color::srgb(0.9, 0.9, 0.95), Vec2::new(lane_width * song.keys.len() as f32, 3.0)),
+        Anchor::TOP_CENTER,
+        Transform::from_xyz(0.0, JUDGMENT_LINE, JUDGMENT_LINE_LAYER),
+    ));
+
+    let header_y = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT / 2.0;
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        ScoreText,
+        Text2d::default(),
+        TextFont::from_font_size(24.0),
+        Anchor::CENTER_LEFT,
+        Transform::from_xyz(MARGIN - WINDOW_SIZE.x / 2.0, header_y, TEXT_LAYER),
+    ));
+    if song.is_autoplay() {
+        commands.spawn((
+            DespawnOnExit(Screen::Playing),
+            Text2d::new("AUTOPLAY"),
+            TextFont::from_font_size(16.0),
+            TextColor(Color::srgb(0.6, 0.6, 0.65)),
+            Anchor::CENTER_RIGHT,
+            Transform::from_xyz(WINDOW_SIZE.x / 2.0 - MARGIN, header_y, TEXT_LAYER),
+        ));
+    }
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        ComboText,
+        Text2d::default(),
+        TextFont::from_font_size(56.0),
+        Transform::from_xyz(0.0, 110.0, TEXT_LAYER),
+    ));
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        JudgmentText,
+        Text2d::default(),
+        TextFont::from_font_size(32.0),
+        Transform::from_xyz(0.0, 50.0, TEXT_LAYER),
+    ));
+}
+
+pub fn spawn_notes(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
+    let now = song.chart.timing.beat_at(song.time);
+    let width = lane_width(&song) - 2.0 * LANE_GAP;
+    while let Some(note) = song.chart.notes.get(*spawned)
+        && scroll.height(note.beat, now) < LANES_TOP
+    {
+        let lane = usize::from(note.lane);
+        commands.spawn((
+            DespawnOnExit(Screen::Playing),
+            FallingNote(*spawned),
+            Sprite::from_color(NOTE_COLORS[lane % 2], Vec2::new(width, NOTE_HEIGHT)),
+            Anchor::BOTTOM_CENTER,
+            Transform::from_xyz(lane_x(&song, lane), LANES_TOP, NOTE_LAYER),
+        ));
+        *spawned += 1;
+    }
+}
+
+pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
+    let now = song.chart.timing.beat_at(song.time);
+    while let Some(&beat) = song.chart.bar_lines.get(*spawned)
+        && scroll.height(beat, now) < LANES_TOP
+    {
+        commands.spawn((
+            DespawnOnExit(Screen::Playing),
+            BarLine(beat),
+            Sprite::from_color(Color::srgb(0.30, 0.30, 0.36), Vec2::new(lane_width(&song) * song.keys.len() as f32, 1.0)),
+            Transform::from_xyz(0.0, LANES_TOP, BAR_LINE_LAYER),
+        ));
+        *spawned += 1;
+    }
+}
+
+pub fn place_notes(
+    mut commands: Commands,
+    song: Res<Song>,
+    scroll: Res<Scroll>,
+    mut notes: Query<(Entity, &FallingNote, &mut Transform, &mut Sprite)>,
+) {
+    let now = song.chart.timing.beat_at(song.time);
+    for (entity, &FallingNote(index), mut transform, mut sprite) in &mut notes {
+        let note = &song.chart.notes[index];
+        let state = song.player.note_state(index);
+        let mut bottom = scroll.height(note.beat, now);
+        let top = note.hold_end.map_or(bottom, |end| scroll.height(end, now)).max(bottom + NOTE_HEIGHT);
+        if state == NoteState::Cleared || top < LANES_BOTTOM {
+            commands.entity(entity).despawn();
+            continue;
+        }
+
+        match state {
+            // What is left of the hold stands on the judgment line.
+            NoteState::Held => bottom = bottom.max(JUDGMENT_LINE),
+            NoteState::Failed => sprite.color = FAILED_NOTE_COLOR,
+            NoteState::Pending | NoteState::Cleared => {}
+        }
+        transform.translation.y = bottom;
+        sprite.custom_size = sprite.custom_size.map(|size| size.with_y((top.min(LANES_TOP) - bottom).max(0.0)));
+    }
+}
+
+pub fn place_bar_lines(mut commands: Commands, song: Res<Song>, scroll: Res<Scroll>, mut bar_lines: Query<(Entity, &BarLine, &mut Transform)>) {
+    let now = song.chart.timing.beat_at(song.time);
+    for (entity, &BarLine(beat), mut transform) in &mut bar_lines {
+        transform.translation.y = scroll.height(beat, now);
+        if transform.translation.y < LANES_BOTTOM {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+pub fn light_lanes(song: Res<Song>, mut lights: Query<(&LaneLight, &mut Visibility)>) {
+    for (&LaneLight(lane), mut visibility) in &mut lights {
+        visibility.set_if_neq(if song.pressed[lane] { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+pub fn show_score(song: Res<Song>, text: Single<&mut Text2d, With<ScoreText>>) {
+    let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
+    text.set_if_neq(format!("SCORE {:07}", song.player.score()));
+}
+
+pub fn show_combo(song: Res<Song>, text: Single<&mut Text2d, With<ComboText>>) {
+    let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
+    let combo = song.player.combo();
+    text.set_if_neq(if combo > 0 { combo.to_string() } else { String::new() });
+}
+
+pub fn show_judgment(song: Res<Song>, text: Single<(&mut Text2d, &mut TextColor), With<JudgmentText>>) {
+    let (text, mut color) = text.into_inner();
+    let mut text = text.map_unchanged(|text| &mut text.0);
+    let Some((judgment, _)) = song.judged.filter(|(_, time)| song.time - time < JUDGMENT_DURATION) else {
+        text.set_if_neq(String::new());
+        return;
+    };
+    text.set_if_neq(judgment_name(judgment));
+    color.set_if_neq(TextColor(judgment_color(judgment)));
+}
+
+pub fn judgment_name(judgment: Judgment) -> String {
+    format!("{judgment:?}").to_uppercase()
+}
+
+fn judgment_color(judgment: Judgment) -> Color {
+    match judgment {
+        Judgment::Perfect => Color::srgb(0.55, 0.95, 0.90),
+        Judgment::Great => Color::srgb(0.55, 0.90, 0.50),
+        Judgment::Good => Color::srgb(0.95, 0.85, 0.45),
+        Judgment::Bad => Color::srgb(0.95, 0.55, 0.35),
+        Judgment::Miss => Color::srgb(0.90, 0.35, 0.40),
+    }
+}
