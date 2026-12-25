@@ -35,6 +35,11 @@ pub fn sound_file(ojn: &[u8]) -> Result<String, Error> {
     Ok(ojn::Song::parse(ojn)?.sound_file())
 }
 
+/// The picture of the song in the `.ojn` file `ojn`, as the contents of an image file.
+pub fn cover(ojn: &[u8]) -> Result<Option<&[u8]>, Error> {
+    Ok(Some(ojn::Song::parse(ojn)?.cover()?).filter(|cover| !cover.is_empty()))
+}
+
 /// Loads the three difficulties of an `.ojn` file, from easy to hard. `ojm` is the content of its `sound_file`.
 pub fn load(ojn: &[u8], ojm: &[u8]) -> Result<Vec<Chart>, Error> {
     ojn::Song::parse(ojn)?.charts(&ojm::load(ojm)?)

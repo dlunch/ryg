@@ -10,7 +10,7 @@ use web_sys::{Event, HtmlCanvasElement, KeyboardEvent};
 use web_time::Instant;
 use winit::platform::web::WindowExtWebSys;
 
-use crate::{Stage, key_bindings};
+use crate::{Act, Stage, key_bindings};
 
 /// Listens to the canvas of the window as soon as there is one.
 pub fn listen_to_window(stage: Stage) -> impl Fn(On<Add<RawHandleWrapper>>) {
@@ -29,7 +29,7 @@ fn listen(canvas: &HtmlCanvasElement, stage: &Stage) {
             return;
         };
         let mut stage = stage.lock().expect("a panic ends the game");
-        let Some(game) = &mut *stage else {
+        let Act::Playing(game) = &mut *stage else {
             return;
         };
         let kind = match event.type_().as_str() {

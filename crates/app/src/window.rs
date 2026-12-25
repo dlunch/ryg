@@ -3,10 +3,7 @@
 
 use std::{
     mem, panic,
-    sync::{
-        Arc, Mutex,
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
-    },
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -18,7 +15,6 @@ use bevy::{
     render::pipelined_rendering::PipelinedRenderingPlugin,
     window::{PrimaryWindow, RawHandleWrapper, WindowResized, WindowResolution, WindowWrapper},
 };
-use ryg_chart::Chart;
 use ryg_player::InputKind;
 use winit::{
     application::ApplicationHandler,
@@ -32,8 +28,9 @@ use winit::{
 #[cfg(target_os = "macos")]
 use crate::main_thread::MainThreadTasks;
 use crate::{
-    Error, Game, Options, Stage, WINDOW_SIZE, key_bindings,
-    song_list::{self, Library, SongList},
+    Act, Error, ListedChart, Options, Stage, WINDOW_SIZE, key_bindings,
+    loading::{self, LoadChart, Loader},
+    song_list::{self, Library},
     songs::ListInput,
 };
 
@@ -60,7 +57,7 @@ impl Drop for RendererEnd {
 
 /// What the renderer has to know about the window.
 enum WindowChange {
-    /// A key was pressed while there was no song.
+    /// A key was pressed in the song list.
     ListInput(ListInput),
     /// Of size 0 while minimized on Windows.
     Resolution(WindowResolution),
@@ -87,41 +84,72 @@ impl Renderer {
 #[derive(Resource)]
 struct WindowChanges(SyncCell<Receiver<WindowChange>>);
 
+/// Adds what chooses the songs to play.
+type AddChoice = Box<dyn FnOnce(&mut App) + Send>;
+
 struct EventHandler {
     title: String,
     stage: Stage,
     /// Whether the player gets to a song list by leaving a song.
     has_list: bool,
     /// Taken when the window opens.
-    list: Option<SongList>,
+    add_choice: Option<AddChoice>,
     proxy: EventLoopProxy<Wake>,
     #[cfg(target_os = "macos")]
     tasks: MainThreadTasks,
     renderer: Option<Result<Renderer, Error>>,
 }
 
-/// Plays `chart` in a window until the user leaves.
-pub fn run(chart: Chart, options: &Options) -> Result<AppExit, Error> {
-    let game = Game::new(chart, options)?;
+/// Plays `chart`, which `load` loads, in a window until the user leaves.
+pub fn run(chart: ListedChart, load: LoadChart, options: Options) -> anyhow::Result<AppExit> {
+    let stage = Stage::default();
+    let title = chart.info.to_string();
+    let settings = options.settings;
+    let loader = Loader {
+        load,
+        options,
+        stage: stage.clone(),
+    };
+    let fail = exit_on_failure(stage.clone());
+    let add_choice = move |app: &mut App| {
+        // Not before the window is there, for the player to see the song from its countdown on.
+        app.add_systems(Startup, move || loader.play(&chart, settings)).add_systems(Update, fail);
+    };
+    let exit = open_window(title, stage.clone(), false, Box::new(add_choice))?;
 
-    open_window(game.session.chart().to_string(), Arc::new(Mutex::new(Some(game))), None)
+    match mem::take(&mut *stage.lock().expect("a panic ends the game")) {
+        Act::Failed(error) => Err(error),
+        _ => Ok(exit),
+    }
+}
+
+fn exit_on_failure(stage: Stage) -> impl Fn(MessageWriter<AppExit>) {
+    move |mut exit| {
+        if matches!(*stage.lock().expect("a panic ends the game"), Act::Failed(_)) {
+            exit.write(AppExit::error());
+        }
+    }
 }
 
 /// Lets the user play the charts of `library` in a window, one after another, until they leave the list.
 pub fn run_list(library: Library, options: Options) -> Result<AppExit, Error> {
     let stage = Stage::default();
-    let list = SongList::new(library, options, stage.clone());
+    let loader = Loader {
+        load: library.load,
+        options,
+        stage: stage.clone(),
+    };
 
-    open_window("ryg".into(), stage, Some(list))
+    open_window("ryg".into(), stage, true, Box::new(|app| song_list::add_to(app, library.charts, loader)))
 }
 
-fn open_window(title: String, stage: Stage, list: Option<SongList>) -> Result<AppExit, Error> {
+fn open_window(title: String, stage: Stage, has_list: bool, add_choice: AddChoice) -> Result<AppExit, Error> {
     let event_loop = EventLoop::with_user_event().build()?;
     let mut handler = EventHandler {
         title,
         stage,
-        has_list: list.is_some(),
-        list,
+        has_list,
+        add_choice: Some(add_choice),
         proxy: event_loop.create_proxy(),
         #[cfg(target_os = "macos")]
         tasks: MainThreadTasks::new(event_loop.create_proxy()),
@@ -174,20 +202,24 @@ impl ApplicationHandler<Wake> for EventHandler {
                         return;
                     }
                     // Ends the sound outside of the lock.
-                    let game = self.stage.lock().expect("a panic ends the game").take();
-                    if game.is_none() || !self.has_list {
+                    let act = mem::take(&mut *self.stage.lock().expect("a panic ends the game"));
+                    if matches!(act, Act::Choosing) || !self.has_list {
                         renderer.changes = None;
                     }
                     return;
                 }
                 let mut stage = self.stage.lock().expect("a panic ends the game");
-                let Some(game) = &mut *stage else {
-                    if state == ElementState::Pressed
-                        && let Some(input) = key_bindings::for_list(&code, repeat)
-                    {
-                        renderer.tell(WindowChange::ListInput(input));
+                let game = match &mut *stage {
+                    Act::Playing(game) => game,
+                    Act::Choosing => {
+                        if state == ElementState::Pressed
+                            && let Some(input) = key_bindings::for_list(&code, repeat)
+                        {
+                            renderer.tell(WindowChange::ListInput(input));
+                        }
+                        return;
                     }
-                    return;
+                    Act::Loading(_) | Act::Failed(_) => return,
                 };
                 if repeat {
                     return;
@@ -200,7 +232,7 @@ impl ApplicationHandler<Wake> for EventHandler {
             }
             // The window is not told about keys released while it has no focus.
             WindowEvent::Focused(false) => {
-                if let Some(game) = &mut *self.stage.lock().expect("a panic ends the game") {
+                if let Act::Playing(game) = &mut *self.stage.lock().expect("a panic ends the game") {
                     game.session.release_all(now);
                 }
             }
@@ -238,7 +270,7 @@ impl EventHandler {
         let resolution = resolution(&window);
         let end = RendererEnd(self.proxy.clone());
         let stage = self.stage.clone();
-        let list = self.list.take();
+        let add_choice = self.add_choice.take().expect("the window is opened once");
         #[cfg(target_os = "macos")]
         let executor = self.tasks.executor();
         let thread = thread::Builder::new()
@@ -254,9 +286,8 @@ impl EventHandler {
                     .disable::<PipelinedRenderingPlugin>()
                     .add(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
                 let mut app = crate::draw(stage, plugins);
-                if let Some(list) = list {
-                    song_list::add_to(&mut app, list);
-                }
+                loading::add_to(&mut app);
+                add_choice(&mut app);
                 app.add_message::<ListInput>()
                     .insert_resource(WindowChanges(SyncCell::new(changes)))
                     .add_systems(First, follow_window);

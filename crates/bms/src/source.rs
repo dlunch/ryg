@@ -65,6 +65,8 @@ pub struct Source<'a> {
     pub artist: &'a str,
     pub difficulty: &'a str,
     pub play_level: &'a str,
+    /// `#STAGEFILE`: the picture to show while the song is loaded.
+    pub stage_file: &'a str,
     pub bpm: Option<f64>,
     /// `#VOLWAV`, in percent.
     pub volume: Option<f64>,
@@ -132,6 +134,7 @@ impl<'a> Source<'a> {
             "ARTIST" => self.artist = value,
             "DIFFICULTY" => self.difficulty = value,
             "PLAYLEVEL" => self.play_level = value,
+            "STAGEFILE" => self.stage_file = value,
             "BPM" => self.bpm = positive_number(value),
             "VOLWAV" => self.volume = positive_number(value),
             "LNOBJ" => {

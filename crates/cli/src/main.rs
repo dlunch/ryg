@@ -12,6 +12,7 @@ use clap::Parser;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use ryg_app::{Library, ListedChart};
 use ryg_chart::{Chart, ChartInfo};
+use ryg_loader::Picture;
 use tokio::{
     runtime::{self, Runtime},
     task::spawn_blocking,
@@ -76,16 +77,16 @@ fn main() -> anyhow::Result<impl Termination> {
     if let [file] = args.paths.as_slice()
         && !file.is_dir()
     {
-        let mut charts = file_runtime()?.block_on(load_charts(file))?;
-        for (index, chart) in charts.iter().enumerate() {
-            println!("{index}: {chart} {} lanes, {} notes", chart.lane_count, chart.notes.len());
+        let mut infos = scan(file).with_context(|| format!("cannot read {}", file.display()))?;
+        for (index, info) in infos.iter().enumerate() {
+            println!("{index}: {info} {} lanes", info.lane_count);
         }
         let index = args.chart.unwrap_or(0);
-        if index >= charts.len() {
-            bail!("--chart {index} is out of range: the file has {} chart(s)", charts.len());
+        if index >= infos.len() {
+            bail!("--chart {index} is out of range: the file has {} chart(s)", infos.len());
         }
 
-        return Ok(ryg_app::run(charts.swap_remove(index), &options)?);
+        return ryg_app::run(ListedChart::new(file.clone(), index, infos.swap_remove(index)), load_chart, options);
     }
 
     if args.chart.is_some() {
@@ -144,8 +145,8 @@ fn scan(file: &Path) -> anyhow::Result<Vec<ChartInfo>> {
     Ok(ryg_loader::scan(&file_name, File::open(file)?, files.collect::<io::Result<_>>()?)?)
 }
 
-fn load_chart(file: &Path, index: usize) -> anyhow::Result<Chart> {
-    let charts = file_runtime()?.block_on(load_charts(file))?;
+fn load_chart(file: &Path, index: usize, show_picture: &dyn Fn(Vec<u8>)) -> anyhow::Result<Chart> {
+    let charts = file_runtime()?.block_on(load_charts(file, show_picture))?;
 
     charts.into_iter().nth(index).context("the file has changed since it was scanned")
 }
@@ -159,18 +160,34 @@ fn split(file: &Path) -> anyhow::Result<(String, PathBuf)> {
     Ok((file_name, directory))
 }
 
-async fn load_charts(file: &Path) -> anyhow::Result<Vec<Chart>> {
-    let data = tokio::fs::read(file).await.with_context(|| format!("cannot read {}", file.display()))?;
+async fn load_charts(file: &Path, show_picture: &dyn Fn(Vec<u8>)) -> anyhow::Result<Vec<Chart>> {
+    let data = read(file).await?;
     let (file_name, directory) = split(file)?;
+    let find = |name: &str| find_file(&directory, name);
 
-    let needed = ryg_loader::files_to_load(&file_name, &data, |name| find_file(&directory, name))?;
-    let reads = stream::iter(needed).map(async |(name, path)| {
-        let content = tokio::fs::read(&path).await.with_context(|| format!("cannot read {}", path.display()))?;
-        anyhow::Ok((name, content.into()))
-    });
+    match read_picture(&file_name, &data, find).await {
+        Ok(Some(picture)) => show_picture(picture),
+        Ok(None) => {}
+        Err(error) => tracing::warn!("the picture of the song is left out: {error:#}"),
+    }
+
+    let needed = ryg_loader::files_to_load(&file_name, &data, find)?;
+    let reads = stream::iter(needed).map(async |(name, path)| anyhow::Ok((name, read(&path).await?.into())));
     let files = reads.buffer_unordered(CONCURRENT_READS).try_collect().await?;
 
     Ok(ryg_loader::load(&file_name, &data, &files)?)
+}
+
+async fn read_picture(file_name: &str, data: &[u8], find: impl Fn(&str) -> Option<PathBuf>) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(match ryg_loader::picture(file_name, data, find)? {
+        Some(Picture::Contents(contents)) => Some(contents),
+        Some(Picture::File(path)) => Some(read(&path).await?),
+        None => None,
+    })
+}
+
+async fn read(path: &Path) -> anyhow::Result<Vec<u8>> {
+    tokio::fs::read(path).await.with_context(|| format!("cannot read {}", path.display()))
 }
 
 /// Finds `name`, a path relative to `directory` as written in a chart. Charts are downloaded content; as each component is

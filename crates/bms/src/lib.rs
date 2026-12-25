@@ -20,6 +20,8 @@ const DEFAULT_BPM: f64 = 130.0;
 
 /// Extensions a sound may have instead of the one in its `#WAVxx`: packages are commonly converted without editing the charts.
 const AUDIO_EXTENSIONS: [&str; 4] = ["wav", "ogg", "mp3", "flac"];
+/// The same for pictures.
+const IMAGE_EXTENSIONS: [&str; 4] = ["bmp", "png", "jpg", "jpeg"];
 
 /// Channels of the lanes of each key mode, from left to right. 16 and 26 are the scratches.
 ///
@@ -50,6 +52,8 @@ pub enum Error {
     NoObjects,
     #[error("long notes in the #LNTYPE 2 notation are not supported")]
     UnsupportedLongNotes,
+    #[error("{0} is missing")]
+    MissingPicture(String),
 }
 
 /// A note of one key, before its lane is known.
@@ -64,7 +68,23 @@ pub fn sound_files<T>(data: &[u8], find: impl Fn(&str) -> Option<T>) -> HashMap<
     let text = encoding::decode(data);
     let source = Source::parse(&control_flow::resolve(&text));
 
-    source.wavs.values().filter_map(|name| find_sound(name, &find)).collect()
+    source
+        .wavs
+        .values()
+        .filter_map(|name| find_file(name, &AUDIO_EXTENSIONS, &find))
+        .collect()
+}
+
+/// The image file to show while the chart in `data` is loaded, if it names one. `find` is that of `sound_files`.
+pub fn stage_file<T>(data: &[u8], find: impl Fn(&str) -> Option<T>) -> Result<Option<T>, Error> {
+    let text = encoding::decode(data);
+    let name = Source::parse(&control_flow::resolve(&text)).stage_file;
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let (_, file) = find_file(name, &IMAGE_EXTENSIONS, find).ok_or_else(|| Error::MissingPicture(name.into()))?;
+
+    Ok(Some(file))
 }
 
 /// Loads the chart in `data`. `files` has the contents of its `sound_files`.
@@ -81,7 +101,7 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
         .wavs
         .iter()
         .filter_map(|(id, name)| {
-            let (_, content) = find_sound(name, |name| files.get(name).cloned())?;
+            let (_, content) = find_file(name, &AUDIO_EXTENSIONS, |name| files.get(name).cloned())?;
             Some((SampleId::from(*id), content))
         })
         .collect();
@@ -251,10 +271,14 @@ fn key_notes(source: &Source, background: &mut Vec<Object>) -> Result<Vec<(Chann
     Ok(result)
 }
 
-/// The first file `find` has of those that may hold the sound called `name` in a chart, with the name it was found by.
-fn find_sound<T>(name: &str, find: impl Fn(&str) -> Option<T>) -> Option<(String, T)> {
+/// The first file `find` has of those that may hold what is called `name` in a chart, with the name it was found by. It may have any of the
+/// `extensions` instead of its own.
+fn find_file<T>(name: &str, extensions: &[&str], find: impl Fn(&str) -> Option<T>) -> Option<(String, T)> {
     let name = name.replace('\\', "/");
-    let alternatives = AUDIO_EXTENSIONS.map(|extension| Path::new(&name).with_extension(extension).to_string_lossy().into_owned());
+    let alternatives: Vec<_> = extensions
+        .iter()
+        .map(|extension| Path::new(&name).with_extension(extension).to_string_lossy().into_owned())
+        .collect();
 
     [name]
         .into_iter()

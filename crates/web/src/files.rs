@@ -7,9 +7,10 @@ use anyhow::{Context, anyhow};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use js_sys::{Array, Error, Reflect, Uint8Array};
 use ryg_chart::{Chart, ChartInfo};
+use ryg_loader::Picture;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{File, FileList};
+use web_sys::{Blob, File, FileList};
 
 /// How many files are read at the same time.
 pub const CONCURRENT_READS: usize = 8;
@@ -46,10 +47,21 @@ impl PickedFiles {
         )?)
     }
 
-    /// Reads the file at `path` and those it needs, and parses the chart with an index in it.
-    pub async fn load(&self, path: &str, index: usize) -> anyhow::Result<Chart> {
+    /// Reads the file at `path` and those it needs, and parses the chart with an index in it. If its song has a picture, passes the image
+    /// file to `show_picture` before the files that take long.
+    pub async fn load(&self, path: &str, index: usize, show_picture: impl AsyncFnOnce(&Blob)) -> anyhow::Result<Chart> {
         let file = &self.0[path];
         let data = read(file).await?;
+        match ryg_loader::picture(&file.name(), &data, |name| self.find(path, name)) {
+            Ok(Some(Picture::Contents(contents))) => {
+                let contents = Array::of1(&Uint8Array::from(contents.as_slice()));
+                show_picture(&Blob::new_with_u8_array_sequence(&contents).expect("bytes make a blob")).await;
+            }
+            Ok(Some(Picture::File(picture))) => show_picture(picture).await,
+            Ok(None) => {}
+            Err(error) => tracing::warn!("the picture of the song is left out: {error}"),
+        }
+
         let needed = ryg_loader::files_to_load(&file.name(), &data, |name| self.find(path, name))?;
         let files = read_all(needed).await?;
         let charts = ryg_loader::load(&file.name(), &data, &files)?;

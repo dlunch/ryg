@@ -99,6 +99,22 @@ pub fn path_components(path: &str) -> impl Iterator<Item = String> {
         .map(str::to_lowercase)
 }
 
+/// The image file (bmp, jpg or png) to show while a song is loaded.
+pub enum Picture<T> {
+    /// Its contents, which are inside the chart file.
+    Contents(Vec<u8>),
+    File(T),
+}
+
+/// The picture of the song in the chart file `file_name` with contents `data`, if it has one. `find` is that of `files_to_load`.
+pub fn picture<T>(file_name: &str, data: &[u8], find: impl Fn(&str) -> Option<T>) -> Result<Option<Picture<T>>, Error> {
+    Ok(match Format::from_file_name(file_name)? {
+        Format::Bms => ryg_bms::stage_file(data, find)?.map(Picture::File),
+        Format::O2jam => ryg_o2jam::cover(data)?.map(|cover| Picture::Contents(cover.into())),
+        Format::Dmtr | Format::Vos => None,
+    })
+}
+
 /// The files that `load` needs besides the chart file `file_name` with contents `data`, by the name to pass them on with. `find` looks up a file by its
 /// path relative to the chart file, as described at `path_components`.
 pub fn files_to_load<T>(file_name: &str, data: &[u8], find: impl Fn(&str) -> Option<T>) -> Result<HashMap<String, T>, Error> {

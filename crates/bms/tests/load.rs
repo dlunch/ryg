@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use ryg_bms::{Error, load, sound_files};
+use ryg_bms::{Error, load, sound_files, stage_file};
 use ryg_chart::{Beat, BgmAction, Chart, SampleId, Sound};
 
 /// Loads a chart whose directory has the files `a.wav`, `b.ogg` and `drum/c.wav`, each containing its own name.
@@ -173,6 +173,19 @@ fn separates_the_chart_from_the_song_in_titles() {
 
         assert_eq!((chart.title.as_str(), chart.name.as_str()), (song, name));
     }
+}
+
+#[test]
+fn finds_the_picture_of_the_song() {
+    let find = |name: &str| (name == "image/title.jpg").then(|| name.to_owned());
+
+    let converted = stage_file(b"#STAGEFILE image\\title.bmp", find);
+    let missing = stage_file(b"#STAGEFILE other.bmp", find);
+    let none = stage_file(b"#TITLE Song", find);
+
+    assert_eq!(converted.unwrap().as_deref(), Some("image/title.jpg"));
+    assert!(matches!(missing, Err(Error::MissingPicture(name)) if name == "other.bmp"));
+    assert_eq!(none.unwrap(), None);
 }
 
 #[test]

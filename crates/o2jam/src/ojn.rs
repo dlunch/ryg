@@ -50,10 +50,10 @@ struct Header {
     artist: [u8; 32],
     charter: [u8; 32],
     sound_file: [u8; 32],
-    _cover_size: U32,
+    cover_size: U32,
     _durations: [U32; 3],
     block_offsets: [U32; 3],
-    _cover_offset: U32,
+    cover_offset: U32,
 }
 
 pub const HEADER_SIZE: usize = size_of::<Header>();
@@ -161,6 +161,14 @@ impl<'a> Song<'a> {
 
     pub fn sound_file(&self) -> String {
         self.text(&self.header.sound_file)
+    }
+
+    /// A JPEG file, empty if there is none.
+    pub fn cover(&self) -> Result<&'a [u8], Error> {
+        let start = self.header.cover_offset.get() as usize;
+        let cover = self.file.get(start..).and_then(|rest| rest.get(..self.header.cover_size.get() as usize));
+
+        cover.ok_or(Error::Truncated("OJN"))
     }
 
     pub fn charts(&self, samples: &Samples) -> Result<Vec<Chart>, Error> {

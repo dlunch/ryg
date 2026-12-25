@@ -24,6 +24,31 @@ main {
   padding: 2rem 1rem;
 }
 
+/* The picture takes what the text below it leaves. */
+#loading:not([hidden]) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 100%;
+  padding: 1rem;
+  text-align: center;
+}
+
+#loading > * {
+  flex: none;
+  margin: 0;
+}
+
+#picture {
+  flex: 0 1 600px;
+  min-height: 0;
+  max-width: 100%;
+  object-fit: contain;
+}
+
 h1,
 h2 {
   margin: 0;

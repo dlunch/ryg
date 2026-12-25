@@ -11,6 +11,7 @@
       // An error that gets here has stopped the program, which cannot show it by itself anymore.
       const crashed = ({ message, reason }) => {
         document.querySelector("canvas")?.remove();
+        document.getElementById("loading").hidden = true;
         document.getElementById("setup").hidden = false;
         document.getElementById("controls").disabled = true;
         document.getElementById("status").textContent = "";
@@ -72,5 +73,12 @@
       <p id="status" role="status">Loading the game…</p>
       <p id="error" role="alert"></p>
     </main>
+    <div id="loading" hidden>
+      <img id="picture" alt="" hidden />
+      <h1 id="loading-title"></h1>
+      <p id="loading-artist"></p>
+      <p id="loading-chart"></p>
+      <p class="hint">Loading… Esc to leave</p>
+    </div>
   </body>
 </html>

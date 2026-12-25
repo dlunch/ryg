@@ -32,7 +32,8 @@ pub struct Chart {
     pub samples: HashMap<SampleId, Arc<[u8]>>,
 }
 
-/// What a song list shows of a chart.
+/// What is shown of a chart before it is played.
+#[derive(Clone)]
 pub struct ChartInfo {
     pub title: String,
     pub artist: String,
@@ -61,7 +62,7 @@ impl Chart {
     }
 }
 
-impl fmt::Display for Chart {
+impl fmt::Display for ChartInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.artist.is_empty() {
             write!(f, "{} - ", self.artist)?;

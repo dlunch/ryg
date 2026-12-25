@@ -4,6 +4,7 @@
 
 mod files;
 mod list;
+mod loading;
 
 use std::{
     cell::{Cell, RefCell},
@@ -14,10 +15,14 @@ use std::{
     rc::Rc,
 };
 
-use bevy::prelude::{App, AppExit, Last, MessageReader, NonSend, Res};
-use futures_util::{StreamExt, stream};
+use bevy::prelude::{AppExit, Last, MessageReader, NonSend, Res};
+use futures_util::{
+    StreamExt,
+    future::{self, AbortHandle},
+    stream,
+};
 use js_sys::{Array, Date, Error};
-use ryg_app::{ListInput, ListedChart, Snapshot, Songs};
+use ryg_app::{Game, ListInput, ListedChart, Snapshot, Songs};
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Document, DragEvent, Event, File, HtmlElement, HtmlFieldSetElement, HtmlInputElement, KeyboardEvent, MouseEvent};
@@ -40,6 +45,8 @@ struct Page {
     library: RefCell<Rc<Library>>,
     /// Whether a song is loaded or played.
     is_playing: Cell<bool>,
+    /// Stops the loading of the song.
+    loading: RefCell<Option<AbortHandle>>,
 }
 
 /// What the player has added.
@@ -76,6 +83,13 @@ fn start() {
         spawn_local(play(page.clone()));
     });
     listen_to_list(&page);
+    listen("page", "keydown", &page, |page, event: KeyboardEvent| {
+        if event.code() == "Escape"
+            && let Some(loading) = page.loading.take()
+        {
+            loading.abort();
+        }
+    });
     // Without this the browser leaves the page to open what is dropped.
     listen("page", "dragover", &page, |_, event: DragEvent| event.prevent_default());
     listen("page", "drop", &page, |page, event: DragEvent| {
@@ -198,33 +212,43 @@ fn add_charts(page: &Page, library: &Rc<Library>, charts: Vec<ListedChart>) {
 
 async fn play(page: Rc<Page>) {
     let library = page.library();
-    let selected = library.songs.borrow().selected_chart().map(|chart| (chart.file.clone(), chart.index));
-    let Some((file, index)) = selected else {
+    let selected = library
+        .songs
+        .borrow()
+        .selected_chart()
+        .map(|chart| (chart.file.clone(), chart.index, chart.info.clone()));
+    let Some((file, index, info)) = selected else {
         show_error("There is no song in the list. Add files with charts (.bms, .bme, .bml, .pms, .ojn, .pak, .vos).");
         return;
     };
     if page.is_playing.replace(true) {
         return;
     }
+    show_status("");
     element::<HtmlFieldSetElement>("controls").set_disabled(true);
-    show_status("Loading the song…");
-    painted().await;
+    element::<HtmlElement>("setup").set_hidden(true);
+    loading::show(&info);
 
     let files = library.files.borrow().clone();
-    match prepare(&files, &file.to_string_lossy(), index).await {
-        Ok(mut app) => {
-            show_status("");
-            element::<HtmlElement>("setup").set_hidden(true);
-            app.insert_non_send(page).add_systems(Last, return_to_setup).run();
-        }
-        Err(error) => {
-            show_error(&format!("{error:#}"));
-            enable_controls(&page);
-        }
+    let path = file.to_string_lossy();
+    let (load, handle) = future::abortable(prepare(&files, &path, index));
+    page.loading.replace(Some(handle));
+    let result = load.await;
+    page.loading.take();
+    loading::hide();
+
+    if let Ok(Ok(game)) = result {
+        ryg_app::app(game).insert_non_send(page).add_systems(Last, return_to_setup).run();
+        return;
     }
+    element::<HtmlElement>("setup").set_hidden(false);
+    if let Ok(Err(error)) = result {
+        show_error(&format!("{error:#}"));
+    }
+    enable_controls(&page);
 }
 
-async fn prepare(files: &PickedFiles, path: &str, index: usize) -> anyhow::Result<App> {
+async fn prepare(files: &PickedFiles, path: &str, index: usize) -> anyhow::Result<Game> {
     let soundfont = match element::<HtmlInputElement>("soundfont").files().and_then(|files| files.get(0)) {
         Some(file) => Some(files::read(&file).await?.into()),
         None => None,
@@ -238,7 +262,14 @@ async fn prepare(files: &PickedFiles, path: &str, index: usize) -> anyhow::Resul
         soundfont,
     };
 
-    Ok(ryg_app::app(files.load(path, index).await?, options)?)
+    let chart = files.load(path, index, loading::show_picture).await?;
+    // The page stands still while the sounds are decoded.
+    painted().await;
+    let game = Game::new(chart, &options)?;
+    // Hears of an Esc that was pressed meanwhile.
+    painted().await;
+
+    Ok(game)
 }
 
 fn return_to_setup(mut exits: MessageReader<AppExit>, snapshot: Res<Snapshot>, page: NonSend<Rc<Page>>) {

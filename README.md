@@ -6,7 +6,7 @@ A falling-note rhythm game for the keyboard. It plays existing charts, as a desk
 
 | Format | Chart file | Files needed next to it |
 | --- | --- | --- |
-| BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`) |
+| BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`), and its picture (`.bmp`, `.png`, `.jpg`) |
 | O2Jam | `.ojn` | The `.ojm` of the song |
 | VOS | `.vos` | None |
 | DJMax Trilogy | `.pak` | The patches of the song (`<song>_0001.pak`, ...) |
@@ -72,6 +72,8 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` leaves th
 | `Left` `Right` | Choose the difficulty |
 | `Enter` | Play |
 | `Esc` | Quit the desktop program |
+
+While a song is loaded, its picture is shown if it has one, and `Esc` leaves it.
 
 | During a song | |
 | --- | --- |

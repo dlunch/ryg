@@ -2,26 +2,23 @@
 
 use std::{
     collections::HashSet,
-    path::Path,
     sync::mpsc::{Receiver, TryRecvError},
-    thread::{self, JoinHandle},
 };
 
-use anyhow::anyhow;
 use bevy::{
     asset::RenderAssetUsages,
     platform::cell::SyncCell,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     sprite::Anchor,
-    text::{FontAtlasSet, FontSource, GenericFontFamily, TextBounds, TextLayoutInfo},
+    text::{FontAtlasSet, TextBounds, TextLayoutInfo},
 };
-use ryg_chart::Chart;
-use ryg_session::Settings;
 
 use crate::{
-    BACKGROUND, Game, Options, Screen, Snapshot, Stage, WINDOW_SIZE,
+    Act, BACKGROUND, DETAIL_COLOR, Screen, Snapshot, WINDOW_SIZE,
+    loading::{LoadChart, Loader},
     songs::{Column, ListInput, ListedChart, Songs},
+    title_font,
 };
 
 const MARGIN: f32 = 20.0;
@@ -36,7 +33,6 @@ const SELECTED_ROW: usize = ROW_COUNT / 2;
 
 const ROW_COLOR: Color = Color::srgb(0.06, 0.06, 0.09);
 const SELECTED_ROW_COLOR: Color = Color::srgb(0.16, 0.18, 0.26);
-const DETAIL_COLOR: Color = Color::srgb(0.6, 0.6, 0.65);
 const ERROR_COLOR: Color = Color::srgb(1.0, 0.5, 0.45);
 
 // Left edges of the columns in the second line of a row.
@@ -61,65 +57,18 @@ const EDGE_LAYER: f32 = 4.0;
 pub struct Library {
     /// The charts as they are found, until there are no more.
     pub charts: Receiver<ListedChart>,
-    /// Loads the chart with an index from a file.
-    pub load: fn(&Path, usize) -> anyhow::Result<Chart>,
+    pub load: LoadChart,
 }
-
-/// What a song list needs besides the charts it shows.
-pub struct SongList {
-    charts: Receiver<ListedChart>,
-    loader: Loader,
-}
-
-impl SongList {
-    /// Charts that are chosen get on the `stage`.
-    pub fn new(library: Library, options: Options, stage: Stage) -> Self {
-        let settings = options.settings;
-        let play = move |chart: &ListedChart, settings| {
-            let (file, index) = (chart.file.clone(), chart.index);
-            let options = Options { settings, ..options.clone() };
-            let stage = stage.clone();
-            // Reading and decoding takes up to some seconds.
-            thread::spawn(move || {
-                let game = Game::new((library.load)(&file, index)?, &options)?;
-                game.session.start()?;
-                *stage.lock().expect("a panic ends the game") = Some(game);
-
-                Ok(())
-            })
-        };
-
-        Self {
-            charts: library.charts,
-            loader: Loader {
-                play: Box::new(play),
-                settings,
-                state: LoadState::Idle,
-            },
-        }
-    }
-}
-
-/// Loads a song and puts it on the stage.
-type Loading = JoinHandle<anyhow::Result<()>>;
-
-type Play = dyn Fn(&ListedChart, Settings) -> Loading + Send + Sync;
 
 #[derive(Resource)]
 struct Arrivals(SyncCell<Receiver<ListedChart>>);
 
+/// Plays the chart that is chosen.
 #[derive(Resource)]
-struct Loader {
-    play: Box<Play>,
-    /// For the first song. The next ones take over those of the song before.
-    settings: Settings,
-    state: LoadState,
-}
-
-enum LoadState {
-    Idle,
-    Loading(Loading),
-    Failed(String),
+struct Choice {
+    loader: Loader,
+    /// Why the last song could not be loaded, until the next input.
+    error: Option<String>,
 }
 
 #[derive(Component)]
@@ -142,16 +91,16 @@ struct Cell {
     column: Column,
 }
 
-pub fn add_to(app: &mut App, list: SongList) {
-    app.insert_resource(Arrivals(SyncCell::new(list.charts)))
-        .insert_resource(list.loader)
+pub fn add_to(app: &mut App, charts: Receiver<ListedChart>, loader: Loader) {
+    app.insert_resource(Arrivals(SyncCell::new(charts)))
+        .insert_resource(Choice { loader, error: None })
         .init_resource::<Songs>()
         .add_systems(OnEnter(Screen::List), spawn)
         .add_systems(
             Update,
             (
                 receive_charts,
-                finish_loading,
+                receive_failure,
                 handle_input,
                 show_songs,
                 show_arrows,
@@ -174,8 +123,7 @@ fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         Transform::from_xyz(ARTIST_X, header_y, 0.0),
     ));
 
-    // The titles are in any language, for which the fonts of the system stand in for each other.
-    let font = FontSource::list([FontSource::Generic(GenericFontFamily::SansSerif), FontSource::default()]);
+    let font = title_font();
     for row in 0..ROW_COUNT {
         let top = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT - row as f32 * ROW_HEIGHT;
         let color = if row == SELECTED_ROW { SELECTED_ROW_COLOR } else { ROW_COLOR };
@@ -306,33 +254,31 @@ fn receive_charts(mut arrivals: ResMut<Arrivals>, mut songs: ResMut<Songs>) {
     }
 }
 
-fn finish_loading(mut loader: ResMut<Loader>) {
-    if !matches!(&loader.state, LoadState::Loading(thread) if thread.is_finished()) {
-        return;
-    }
-    let LoadState::Loading(thread) = std::mem::replace(&mut loader.state, LoadState::Idle) else {
+fn receive_failure(mut choice: ResMut<Choice>) {
+    let mut act = choice.loader.stage.lock().expect("a panic ends the game");
+    let Act::Failed(error) = &*act else {
         return;
     };
-    let result = thread.join().unwrap_or_else(|_| Err(anyhow!("the song cannot be loaded")));
-    if let Err(error) = result {
-        error!("{error:#}");
-        loader.state = LoadState::Failed(format!("{error:#}"));
-    }
+    let error = format!("{error:#}");
+    *act = Act::Choosing;
+    drop(act);
+
+    error!("{error}");
+    choice.error = Some(error);
 }
 
-fn handle_input(mut inputs: MessageReader<ListInput>, mut songs: ResMut<Songs>, mut loader: ResMut<Loader>, snapshot: Option<Res<Snapshot>>) {
+fn handle_input(mut inputs: MessageReader<ListInput>, mut songs: ResMut<Songs>, mut choice: ResMut<Choice>, snapshot: Option<Res<Snapshot>>) {
     for &input in inputs.read() {
         songs.select(input, ROW_COUNT);
-        if matches!(loader.state, LoadState::Loading(_)) {
-            continue;
+        choice.error = None;
+        if matches!(input, ListInput::Play)
+            && let Some(chart) = songs.selected_chart()
+        {
+            // The first song has those of the options.
+            let settings = snapshot.map_or(choice.loader.options.settings, |snapshot| snapshot.settings);
+            choice.loader.play(chart, settings);
+            return;
         }
-        loader.state = match (input, songs.selected_chart()) {
-            (ListInput::Play, Some(chart)) => {
-                let settings = snapshot.as_ref().map_or(loader.settings, |snapshot| snapshot.settings);
-                LoadState::Loading((loader.play)(chart, settings))
-            }
-            _ => LoadState::Idle,
-        };
     }
 }
 
@@ -364,13 +310,12 @@ fn show_arrows(songs: Res<Songs>, mut arrows: Query<(&Arrow, &mut Visibility)>) 
     }
 }
 
-fn show_status(songs: Res<Songs>, loader: Res<Loader>, text: Single<(&mut Text2d, &mut TextColor), With<StatusText>>) {
+fn show_status(songs: Res<Songs>, choice: Res<Choice>, text: Single<(&mut Text2d, &mut TextColor), With<StatusText>>) {
     let (text, mut color) = text.into_inner();
-    let (shown, shown_color) = match &loader.state {
-        LoadState::Idle if !songs.is_scanning && songs.song_count() == 0 => ("There are no charts.", DETAIL_COLOR),
-        LoadState::Idle => ("LEFT AND RIGHT FOR THE DIFFICULTY, ENTER TO PLAY, ESC TO QUIT", DETAIL_COLOR),
-        LoadState::Loading(_) => ("LOADING...", Color::WHITE),
-        LoadState::Failed(error) => (error.as_str(), ERROR_COLOR),
+    let (shown, shown_color) = match &choice.error {
+        Some(error) => (error.as_str(), ERROR_COLOR),
+        None if !songs.is_scanning && songs.song_count() == 0 => ("There are no charts.", DETAIL_COLOR),
+        None => ("LEFT AND RIGHT FOR THE DIFFICULTY, ENTER TO PLAY, ESC TO QUIT", DETAIL_COLOR),
     };
     text.map_unchanged(|text| &mut text.0).set_if_neq(shown.to_owned());
     color.set_if_neq(TextColor(shown_color));

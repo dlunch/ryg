@@ -1,7 +1,7 @@
 use std::iter;
 
 use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound};
-use ryg_o2jam::{Error, load, scan, sound_file};
+use ryg_o2jam::{Error, cover, load, scan, sound_file};
 
 const TAP: u8 = 0;
 const HOLD_START: u8 = 2;
@@ -167,6 +167,20 @@ fn scans_what_a_song_list_shows_from_the_header() {
     let loaded: Vec<_> = load_with(&ojn, m30(&[])).iter().map(|chart| shown(chart.info())).collect();
     assert_eq!(loaded, expected);
     assert!(matches!(scan(&ojn[..HEADER_SIZE - 1]), Err(Error::Truncated(_))));
+}
+
+#[test]
+fn takes_the_cover_out_of_the_note_file() {
+    let mut file = ojn(b"", b"", &[]);
+    assert_eq!(cover(&file).unwrap(), None);
+
+    file.extend(b"picture, thumbnail");
+    file[268..][..4].copy_from_slice(&7u32.to_le_bytes());
+    file[296..][..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
+    assert_eq!(cover(&file).unwrap(), Some(&b"picture"[..]));
+
+    file.truncate(HEADER_SIZE + 6);
+    assert!(matches!(cover(&file), Err(Error::Truncated("OJN"))));
 }
 
 #[test]

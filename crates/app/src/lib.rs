@@ -4,6 +4,8 @@ mod key_bindings;
 #[cfg(target_arch = "wasm32")]
 mod keyboard;
 mod lane_effects;
+#[cfg(not(target_arch = "wasm32"))]
+mod loading;
 #[cfg(target_os = "macos")]
 mod main_thread;
 mod playfield;
@@ -16,6 +18,8 @@ mod window;
 
 use std::sync::{Arc, Mutex};
 
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::text::{FontSource, GenericFontFamily};
 use bevy::{
     app::PluginGroupBuilder,
     camera::ScalingMode,
@@ -30,6 +34,8 @@ pub use ryg_session::{SPEEDS, Settings};
 use web_time::Instant;
 
 use crate::key_bindings::Key;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::loading::{Loading, LoadingSong};
 pub use crate::songs::ListedChart;
 #[cfg(target_arch = "wasm32")]
 pub use crate::{
@@ -38,12 +44,16 @@ pub use crate::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{
+    loading::LoadChart,
     song_list::Library,
     window::{run, run_list},
 };
 
 const WINDOW_SIZE: Vec2 = Vec2::new(600.0, 720.0);
 const BACKGROUND: Color = Color::srgb(0.03, 0.03, 0.05);
+/// Of texts that matter less than the ones next to them.
+#[cfg(not(target_arch = "wasm32"))]
+const DETAIL_COLOR: Color = Color::srgb(0.6, 0.6, 0.65);
 
 #[derive(Clone)]
 pub struct Options {
@@ -78,6 +88,8 @@ enum Screen {
     /// While there is no song to play.
     #[default]
     List,
+    #[cfg(not(target_arch = "wasm32"))]
+    Loading,
     Playing,
     Result,
 }
@@ -99,17 +111,31 @@ pub fn init_logging() {
     App::new().add_plugins(LogPlugin::default());
 }
 
-/// A song being played with the keyboard. What draws it only sees the `Snapshot`.
-struct Game {
+/// A song to be played with the keyboard. What draws it only sees the `Snapshot`.
+pub struct Game {
     session: Session,
     keys: &'static [Key],
 }
 
-/// The song being played, `None` while the player chooses one.
-type Stage = Arc<Mutex<Option<Game>>>;
+/// What the player does.
+#[derive(Default)]
+enum Act {
+    #[default]
+    Choosing,
+    /// Waits for the song.
+    #[cfg(not(target_arch = "wasm32"))]
+    Loading(Arc<Loading>),
+    /// Is to be told that the song could not be loaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    Failed(anyhow::Error),
+    Playing(Box<Game>),
+}
+
+type Stage = Arc<Mutex<Act>>;
 
 impl Game {
-    fn new(chart: Chart, options: &Options) -> Result<Self, Error> {
+    /// Prepares `chart`, which takes long because its sounds are decoded.
+    pub fn new(chart: Chart, options: &Options) -> Result<Self, Error> {
         let keys = key_bindings::for_lane_count(chart.lane_count).ok_or(Error::UnsupportedLaneCount(chart.lane_count))?;
         let session = Session::new(chart, options.soundfont.as_deref(), options.settings, options.autoplay)?;
 
@@ -123,7 +149,7 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
     app.add_plugins(plugins.disable::<LogPlugin>())
         .insert_resource(ClearColor(BACKGROUND))
         .init_state::<Screen>()
-        .add_systems(Startup, (spawn_camera, start(stage.clone())))
+        .add_systems(Startup, spawn_camera)
         .add_systems(OnEnter(Screen::Playing), (playfield::spawn, lane_effects::spawn))
         .add_systems(OnEnter(Screen::Result), result_screen::spawn)
         .add_systems(PreUpdate, follow_stage(stage))
@@ -156,29 +182,28 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
     app
 }
 
-/// The game that plays `chart` on a canvas, which it adds to the page and fills the page with, until the user leaves. Its `run`
-/// returns at once.
+/// What plays `game` on a canvas, which it adds to the page and fills the page with, until the user leaves. Its `run` returns at
+/// once, and has to be called, as a page can have another event loop only after the previous one has run.
 #[cfg(target_arch = "wasm32")]
-pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
-    let game = Game::new(chart, &options)?;
+pub fn app(game: Game) -> App {
     let window = Window {
-        title: game.session.chart().to_string(),
+        title: game.session.chart().info().to_string(),
         fit_canvas_to_parent: true,
         ..default()
     };
-    let stage = Arc::new(Mutex::new(Some(game)));
+    let stage = Arc::new(Mutex::new(Act::Playing(game.into())));
     let listen = keyboard::listen_to_window(stage.clone());
 
-    // Creates the event loop, of which a page can have another only after the previous one has run. Everything that can fail
-    // is done by now.
     let plugins = DefaultPlugins.set(WindowPlugin {
         primary_window: Some(window),
         ..default()
     });
-    let mut app = draw(stage, plugins);
-    app.add_observer(listen).add_systems(Update, keyboard::exit_on_escape);
+    let mut app = draw(stage.clone(), plugins);
+    app.add_observer(listen)
+        .add_systems(Startup, start(stage))
+        .add_systems(Update, keyboard::exit_on_escape);
 
-    Ok(app)
+    app
 }
 
 fn spawn_camera(mut commands: Commands) {
@@ -195,13 +220,20 @@ fn spawn_camera(mut commands: Commands) {
 }
 
 /// Starts the song that is there from the beginning.
+#[cfg(target_arch = "wasm32")]
 fn start(stage: Stage) -> impl Fn() -> Result {
     move || {
-        if let Some(game) = &*stage.lock().expect("a panic ends the game") {
+        if let Act::Playing(game) = &*stage.lock().expect("a panic ends the game") {
             game.session.start()?;
         }
         Ok(())
     }
+}
+
+/// Font of texts in any language, for which the fonts of the system stand in for each other.
+#[cfg(not(target_arch = "wasm32"))]
+fn title_font() -> FontSource {
+    FontSource::list([FontSource::Generic(GenericFontFamily::SansSerif), FontSource::default()])
 }
 
 /// Takes the `Snapshot`, and changes the screen when a song comes, starts over or goes.
@@ -209,16 +241,27 @@ fn follow_stage(stage: Stage) -> impl System<In = (), Out = ()> {
     let follow =
         move |mut commands: Commands, snapshot: Option<ResMut<Snapshot>>, screen: Res<State<Screen>>, mut next_screen: ResMut<NextState<Screen>>| {
             let mut stage = stage.lock().expect("a panic ends the game");
-            let Some(game) = &mut *stage else {
-                if *screen != Screen::List {
-                    commands.remove_resource::<Song>();
-                    next_screen.set(Screen::List);
+            let game = match &mut *stage {
+                Act::Playing(game) => game,
+                #[cfg(not(target_arch = "wasm32"))]
+                Act::Loading(loading) => {
+                    if *screen != Screen::Loading {
+                        commands.insert_resource(LoadingSong(loading.clone()));
+                        next_screen.set(Screen::Loading);
+                    }
+                    return;
                 }
-                return;
+                _ => {
+                    if *screen != Screen::List {
+                        commands.remove_resource::<Song>();
+                        next_screen.set(Screen::List);
+                    }
+                    return;
+                }
             };
             let frame = game.session.frame(Instant::now());
             match snapshot {
-                Some(mut snapshot) if *screen != Screen::List => {
+                Some(mut snapshot) if matches!(**screen, Screen::Playing | Screen::Result) => {
                     if frame.restarts != snapshot.restarts {
                         // Enters the screen again, which clears it of what was there before.
                         next_screen.set(Screen::Playing);
