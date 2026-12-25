@@ -1,0 +1,286 @@
+//! Engine-independent gameplay: judges timestamped lane input against a chart.
+//!
+//! Times are seconds from the start of the chart, as produced by `ryg_chart::Timing::time_at`. The player has no clock of
+//! its own; the caller feeds it inputs and song time in non-decreasing order.
+
+use ryg_chart::Chart;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judgment {
+    Perfect,
+    Great,
+    Good,
+    Bad,
+    Miss,
+}
+
+impl Judgment {
+    pub const ALL: [Judgment; 5] = [Judgment::Perfect, Judgment::Great, Judgment::Good, Judgment::Bad, Judgment::Miss];
+
+    /// Largest distance in seconds between an input and its note that still earns this judgment.
+    const fn window(self) -> f64 {
+        match self {
+            Judgment::Perfect => 0.020,
+            Judgment::Great => 0.045,
+            Judgment::Good => 0.090,
+            Judgment::Bad | Judgment::Miss => 0.135,
+        }
+    }
+
+    const fn points(self) -> u64 {
+        match self {
+            Judgment::Perfect => 4,
+            Judgment::Great => 3,
+            Judgment::Good => 2,
+            Judgment::Bad => 1,
+            Judgment::Miss => 0,
+        }
+    }
+
+    const fn breaks_combo(self) -> bool {
+        matches!(self, Judgment::Bad | Judgment::Miss)
+    }
+
+    /// Judgment for an input `distance` seconds away from its note; `None` beyond the widest window.
+    fn of(distance: f64) -> Option<Judgment> {
+        [Judgment::Perfect, Judgment::Great, Judgment::Good, Judgment::Bad]
+            .into_iter()
+            .find(|judgment| distance.abs() <= judgment.window())
+    }
+}
+
+pub const MAX_SCORE: u32 = 1_000_000;
+
+/// How much wider the windows are for releasing a hold than for pressing a note.
+const RELEASE_LENIENCE: f64 = 1.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteState {
+    /// Neither hit nor missed yet.
+    Pending,
+    /// A hold whose head was hit and whose key is still down.
+    Held,
+    /// Hit; for a hold, kept down until its end was judged.
+    Cleared,
+    /// Missed, or a hold released too early.
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    Press,
+    Release,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LaneInput {
+    pub time: f64,
+    pub lane: u8,
+    pub kind: InputKind,
+}
+
+/// `note` is an index into `Chart::notes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A tap, a hold's head or a hold's end was judged.
+    Judged { note: usize, judgment: Judgment },
+    /// The note's sound is to be played now.
+    Sound { note: usize },
+}
+
+struct NoteTime {
+    start: f64,
+    /// End of a hold.
+    end: Option<f64>,
+}
+
+struct Lane {
+    /// Indices into `Chart::notes`, in chart order.
+    notes: Vec<usize>,
+    /// Position in `notes` of the first note that is still pending or held.
+    front: usize,
+}
+
+pub struct Player {
+    times: Vec<NoteTime>,
+    states: Vec<NoteState>,
+    lanes: Vec<Lane>,
+    combo: u32,
+    max_combo: u32,
+    counts: [u32; Judgment::ALL.len()],
+    /// Number of judgments a full play of the chart produces: one per tap, two per hold.
+    total_judgments: u32,
+    events: Vec<Event>,
+}
+
+impl Player {
+    pub fn new(chart: &Chart) -> Self {
+        let times: Vec<NoteTime> = chart
+            .notes
+            .iter()
+            .map(|note| NoteTime {
+                start: chart.timing.time_at(note.beat),
+                end: note.hold_end.map(|end| chart.timing.time_at(end)),
+            })
+            .collect();
+        let lanes = (0..chart.lane_count)
+            .map(|lane| Lane {
+                notes: (0..chart.notes.len()).filter(|&index| chart.notes[index].lane == lane).collect(),
+                front: 0,
+            })
+            .collect();
+        let total_judgments = times.iter().map(|time| if time.end.is_some() { 2 } else { 1 }).sum();
+
+        Self {
+            states: vec![NoteState::Pending; times.len()],
+            times,
+            lanes,
+            combo: 0,
+            max_combo: 0,
+            counts: [0; Judgment::ALL.len()],
+            total_judgments,
+            events: Vec::new(),
+        }
+    }
+
+    /// Moves the song to `time`: notes left unhit past their window are missed and holds kept down to their end are cleared.
+    pub fn advance(&mut self, time: f64) {
+        for lane in 0..self.lanes.len() {
+            while let Some(note) = self.front(lane) {
+                let NoteTime { start, end } = self.times[note];
+                match self.states[note] {
+                    NoteState::Pending if time > start + Judgment::Miss.window() => {
+                        self.judge(note, Judgment::Miss);
+                        if end.is_some() {
+                            self.judge(note, Judgment::Miss);
+                        }
+                        self.finish(lane, NoteState::Failed);
+                    }
+                    // Only the early side of a release is judged, so a key that is still down at the end has done all it can.
+                    NoteState::Held if end.is_some_and(|end| time >= end) => {
+                        self.judge(note, Judgment::Perfect);
+                        self.finish(lane, NoteState::Cleared);
+                    }
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    pub fn input(&mut self, input: LaneInput) {
+        self.advance(input.time);
+
+        let lane = usize::from(input.lane);
+        let Some(note) = self.front(lane) else {
+            return;
+        };
+        let NoteTime { start, end } = self.times[note];
+        match (input.kind, self.states[note]) {
+            (InputKind::Press, NoteState::Pending) => {
+                // A press too early to be judged still sounds the upcoming note, so the lane is never silent.
+                self.events.push(Event::Sound { note });
+                let Some(judgment) = Judgment::of(input.time - start) else {
+                    return;
+                };
+                self.judge(note, judgment);
+                if end.is_some() {
+                    self.states[note] = NoteState::Held;
+                } else {
+                    self.finish(lane, NoteState::Cleared);
+                }
+            }
+            (InputKind::Release, NoteState::Held) => {
+                let end = end.expect("only holds are held");
+                match Judgment::of((end - input.time) / RELEASE_LENIENCE) {
+                    Some(judgment) => {
+                        self.judge(note, judgment);
+                        self.finish(lane, NoteState::Cleared);
+                    }
+                    None => {
+                        self.judge(note, Judgment::Miss);
+                        self.finish(lane, NoteState::Failed);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the events produced since the last call, in the order they happened.
+    pub fn drain_events(&mut self) -> impl Iterator<Item = Event> + '_ {
+        self.events.drain(..)
+    }
+
+    pub fn note_state(&self, note: usize) -> NoteState {
+        self.states[note]
+    }
+
+    pub fn combo(&self) -> u32 {
+        self.combo
+    }
+
+    pub fn max_combo(&self) -> u32 {
+        self.max_combo
+    }
+
+    pub fn count(&self, judgment: Judgment) -> u32 {
+        self.counts[judgment as usize]
+    }
+
+    /// Share of the points an all-perfect play earns, scaled to `MAX_SCORE`.
+    pub fn score(&self) -> u32 {
+        if self.total_judgments == 0 {
+            return 0;
+        }
+        let points: u64 = Judgment::ALL
+            .iter()
+            .map(|&judgment| u64::from(self.count(judgment)) * judgment.points())
+            .sum();
+        let max_points = u64::from(self.total_judgments) * Judgment::Perfect.points();
+
+        (points * u64::from(MAX_SCORE) / max_points) as u32
+    }
+
+    fn front(&self, lane: usize) -> Option<usize> {
+        let lane = &self.lanes[lane];
+        lane.notes.get(lane.front).copied()
+    }
+
+    fn finish(&mut self, lane: usize, state: NoteState) {
+        let lane = &mut self.lanes[lane];
+        self.states[lane.notes[lane.front]] = state;
+        lane.front += 1;
+    }
+
+    fn judge(&mut self, note: usize, judgment: Judgment) {
+        self.counts[judgment as usize] += 1;
+        self.combo = if judgment.breaks_combo() { 0 } else { self.combo + 1 };
+        self.max_combo = self.max_combo.max(self.combo);
+        self.events.push(Event::Judged { note, judgment });
+    }
+}
+
+/// Inputs that play `chart` perfectly, sorted by time.
+pub fn autoplay(chart: &Chart) -> Vec<LaneInput> {
+    let mut inputs: Vec<LaneInput> = chart
+        .notes
+        .iter()
+        .flat_map(|note| {
+            let press = LaneInput {
+                time: chart.timing.time_at(note.beat),
+                lane: note.lane,
+                kind: InputKind::Press,
+            };
+            let release = note.hold_end.map(|end| LaneInput {
+                time: chart.timing.time_at(end),
+                lane: note.lane,
+                kind: InputKind::Release,
+            });
+            [Some(press), release].into_iter().flatten()
+        })
+        .collect();
+    // Stable, so a hold's release stays ahead of a press that starts at the same instant on its lane.
+    inputs.sort_by(|a, b| a.time.total_cmp(&b.time));
+
+    inputs
+}

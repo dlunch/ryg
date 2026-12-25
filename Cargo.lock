@@ -102,6 +102,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryg-player"
+version = "0.1.0"
+dependencies = [
+ "ryg-chart",
+]
+
+[[package]]
 name = "ryg-vos"
 version = "0.1.0"
 dependencies = [
