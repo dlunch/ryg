@@ -12,7 +12,14 @@ mod window;
 
 use std::sync::{Arc, Mutex};
 
-use bevy::{app::PluginGroupBuilder, camera::ScalingMode, log::LogPlugin, prelude::*};
+use bevy::{
+    app::PluginGroupBuilder,
+    camera::ScalingMode,
+    log::LogPlugin,
+    prelude::*,
+    render::{Render, RenderApp, RenderSystems},
+    sprite_render::{queue_material2d_meshes, queue_sprites},
+};
 use ryg_chart::Chart;
 use ryg_session::{Frame, Session};
 pub use ryg_session::{SPEEDS, Settings};
@@ -130,6 +137,12 @@ impl Game {
                     .chain()
                     .run_if(in_state(Screen::Playing)),
             );
+        // Queueing meshes after sprites may move a text behind its own shadow, https://github.com/bevyengine/bevy/issues/26706.
+        // bevy 0.20.2 sets this order itself. The empty system stands between two systems of bevy to order them.
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            (|| {}).in_set(RenderSystems::Queue).after(queue_material2d_meshes).before(queue_sprites),
+        );
 
         app
     }
