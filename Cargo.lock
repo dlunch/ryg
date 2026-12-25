@@ -4721,6 +4721,8 @@ dependencies = [
  "ryg-player",
  "ryg-session",
  "thiserror 2.0.24",
+ "wasm-bindgen",
+ "web-sys",
  "web-time",
  "winit",
  "x11-dl",

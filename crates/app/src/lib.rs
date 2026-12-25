@@ -147,7 +147,7 @@ pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
         fit_canvas_to_parent: true,
         ..default()
     };
-    let read_keys = keyboard::read_keys(game.session.clone());
+    let listen = keyboard::listen_to_window(game.session.clone(), game.song.keys);
 
     // Creates the event loop, of which a page can have another only after the previous one has run. Everything that can fail
     // is done by now.
@@ -155,7 +155,7 @@ pub fn app(chart: Chart, options: Options) -> Result<App, Error> {
         primary_window: Some(window),
         ..default()
     }));
-    app.add_systems(First, read_keys).add_systems(Update, keyboard::exit_on_escape);
+    app.add_observer(listen).add_systems(Update, keyboard::exit_on_escape);
 
     Ok(app)
 }

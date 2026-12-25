@@ -1,11 +1,10 @@
-#[cfg(target_arch = "wasm32")]
-use bevy::prelude::KeyCode;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::keyboard::KeyCode;
-
 /// A physical key.
 pub struct Key {
-    pub code: KeyCode,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub code: winit::keyboard::KeyCode,
+    /// The `code` of its events.
+    #[cfg(target_arch = "wasm32")]
+    pub code: &'static str,
     /// Its name on a US keyboard.
     pub label: &'static str,
 }
@@ -13,7 +12,11 @@ pub struct Key {
 macro_rules! key {
     ($code:ident, $label:literal) => {
         Key {
-            code: KeyCode::$code,
+            #[cfg(not(target_arch = "wasm32"))]
+            code: winit::keyboard::KeyCode::$code,
+            // winit has the names from the standard that defines the codes of browsers.
+            #[cfg(target_arch = "wasm32")]
+            code: stringify!($code),
             label: $label,
         }
     };
