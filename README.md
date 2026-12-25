@@ -23,8 +23,8 @@ cargo run --release -p ryg-cli -- ~/songs /mnt/more-songs   # choose from everyt
 cargo run --release -p ryg-cli -- song.bms                  # play this file at once
 ```
 
-The list has a row for each song. It fills while the folders are searched, and can be used meanwhile. Files that cannot be read are left out and named in the log. Titles
-are shown with the fonts of the system; characters that none of them has appear as boxes.
+The list has a row for each song. It fills while the folders are searched, and can be used meanwhile. Files that cannot be read are left out
+and named in the log. Titles are shown with the fonts of the system; characters that none of them has appear as boxes.
 
 A `.ojn` or `.pak` is a song with all its charts. `.bms` and `.vos` files are the charts of one song if they are in the same folder and have the
 same title, for BMS without a difficulty in brackets at its end, and for VOS also the same artist and tempo.
@@ -47,8 +47,8 @@ trunk serve --release   # build and serve it on http://127.0.0.1:8080
 trunk build --release   # or write it to crates/web/dist, to be put on any web server
 ```
 
-Pick the folder of a song, or its chart together with the files it needs; they are read from your disk and not uploaded. Chrome leaves symbolic
-links out of a picked folder.
+Add folders with songs, or drop them on the page; they are read from your disk and not uploaded. The list is the same as in
+the desktop program. Folders add up until it is cleared, and those with the same name count as one. Chrome leaves symbolic links out of a picked folder.
 
 ## Keys
 
@@ -71,7 +71,7 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` leaves th
 | `Up` `Down` `PageUp` `PageDown` `Home` `End` | Move the selection |
 | `Left` `Right` | Choose the difficulty |
 | `Enter` | Play |
-| `Esc` | Quit |
+| `Esc` | Quit the desktop program |
 
 | During a song | |
 | --- | --- |

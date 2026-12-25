@@ -12,18 +12,25 @@ anyhow = { workspace = true }
 bevy = { workspace = true }
 futures-util = { workspace = true }
 js-sys = { workspace = true }
+tracing = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
+    "CssStyleDeclaration",
+    "DataTransfer",
     "Document",
+    "DocumentFragment",
+    "DragEvent",
     "Event",
     "File",
     "FileList",
+    "HtmlCollection",
     "HtmlElement",
     "HtmlFieldSetElement",
     "HtmlInputElement",
-    "HtmlOptionElement",
-    "HtmlSelectElement",
+    "HtmlTemplateElement",
+    "KeyboardEvent",
+    "MouseEvent",
     "Window",
 ] }
 

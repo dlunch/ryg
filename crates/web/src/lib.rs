@@ -1,36 +1,54 @@
-//! The page that replaces the command line in a browser: lets the player pick files and options, and starts the game.
+//! The page that replaces the command line in a browser: lets the player pick files and options, and starts the songs they choose.
 
 #![cfg(target_arch = "wasm32")]
 
 mod files;
+mod list;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
+    iter, mem,
+    path::PathBuf,
+    pin::pin,
     rc::Rc,
 };
 
-use bevy::prelude::{App, AppExit, Last, MessageReader, Res};
-use ryg_app::Snapshot;
-use ryg_chart::Chart;
-use wasm_bindgen::prelude::*;
+use bevy::prelude::{App, AppExit, Last, MessageReader, NonSend, Res};
+use futures_util::{StreamExt, stream};
+use js_sys::{Array, Date, Error};
+use ryg_app::{ListInput, ListedChart, Snapshot, Songs};
+use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Document, Event, HtmlElement, HtmlFieldSetElement, HtmlInputElement, HtmlOptionElement, HtmlSelectElement};
+use web_sys::{Document, DragEvent, Event, File, HtmlElement, HtmlFieldSetElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 
-use crate::files::PickedFiles;
+use crate::{files::PickedFiles, list::Click};
 
-#[wasm_bindgen(inline_js = "export const painted = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));")]
+/// Milliseconds between additions to the list while files are scanned.
+const LIST_UPDATE_TIME: f64 = 100.0;
+
+#[wasm_bindgen(module = "/src/page.js")]
 extern "C" {
-    /// Waits until the browser has shown what is on the page now.
     async fn painted();
+    #[wasm_bindgen(js_name = droppedFiles, catch)]
+    async fn dropped_files(event: &DragEvent) -> Result<Array, JsValue>;
 }
 
 #[derive(Default)]
 struct Page {
+    /// Replaced by another one to clear it.
+    library: RefCell<Rc<Library>>,
+    /// Whether a song is loaded or played.
+    is_playing: Cell<bool>,
+}
+
+/// What the player has added.
+#[derive(Default)]
+struct Library {
     files: RefCell<Rc<PickedFiles>>,
-    /// The charts in the selected chart file.
-    charts: RefCell<Vec<Chart>>,
-    /// Counts the selections of a chart file, to tell when a load is about an earlier one.
-    selection: Cell<u32>,
+    songs: RefCell<Songs>,
+    /// Paths of the files that are still to be scanned.
+    to_scan: RefCell<VecDeque<String>>,
 }
 
 #[wasm_bindgen(start)]
@@ -38,85 +56,175 @@ fn start() {
     ryg_app::init_logging();
 
     let page = Rc::new(Page::default());
-    for (id, other_id) in [("folder", "files"), ("files", "folder")] {
-        let page = page.clone();
-        listen(id, "change", move |_| {
-            element::<HtmlInputElement>(other_id).set_value("");
-            pick_files(&page, &element(id));
+    for id in ["folder", "files"] {
+        listen(id, "change", &page, move |page, _: Event| {
+            let list = element::<HtmlInputElement>(id).files();
+            add_files(page, list.iter().flat_map(files::from_input));
         });
     }
-    listen("chart-file", "change", {
-        let page = page.clone();
-        move |_| spawn_local(load_charts(page.clone()))
+    listen("clear", "click", &page, |page, _: Event| {
+        // Its scan ends with the files that are being read.
+        page.library.take().to_scan.take();
+        for id in ["folder", "files"] {
+            element::<HtmlInputElement>(id).set_value("");
+        }
+        list::show(&page.library().songs.borrow());
+        show_status("");
     });
-    listen("form", "submit", move |event| {
+    listen("form", "submit", &page, |page, event: Event| {
         event.prevent_default();
         spawn_local(play(page.clone()));
     });
+    listen_to_list(&page);
+    // Without this the browser leaves the page to open what is dropped.
+    listen("page", "dragover", &page, |_, event: DragEvent| event.prevent_default());
+    listen("page", "drop", &page, |page, event: DragEvent| {
+        event.prevent_default();
+        let page = page.clone();
+        spawn_local(async move {
+            match dropped_files(&event).await {
+                Ok(files) => add_files(&page, files::from_drop(&files)),
+                Err(error) => show_error(&format!("cannot read what was dropped: {}", error.unchecked_into::<Error>().message())),
+            }
+        });
+    });
 
     element::<HtmlFieldSetElement>("controls").set_disabled(false);
+    list::show(&page.library().songs.borrow());
     show_status("");
 }
 
-fn pick_files(page: &Rc<Page>, input: &HtmlInputElement) {
-    let files = input.files().map(|list| PickedFiles::new(&list)).unwrap_or_default();
-    set_options("chart-file", files.chart_files().map(|(path, label)| (label, path.to_owned())));
-    page.files.replace(Rc::new(files));
-
-    spawn_local(load_charts(page.clone()));
+fn listen_to_list(page: &Rc<Page>) {
+    listen("songs", "scroll", page, |page, _: Event| list::show(&page.library().songs.borrow()));
+    listen("songs", "keydown", page, |page, event: KeyboardEvent| {
+        if event.ctrl_key() || event.alt_key() || event.meta_key() {
+            return;
+        }
+        let Some(input) = ryg_app::for_list(&event.code(), event.repeat()) else {
+            return;
+        };
+        event.prevent_default();
+        list::select(&mut page.library().songs.borrow_mut(), input);
+        if matches!(input, ListInput::Play) {
+            spawn_local(play(page.clone()));
+        }
+    });
+    listen("songs", "click", page, |page, event: MouseEvent| {
+        let library = page.library();
+        let mut songs = library.songs.borrow_mut();
+        match list::clicked(&event) {
+            Some(Click::Song(song)) => {
+                songs.select_song(song);
+                list::show(&songs);
+            }
+            Some(Click::Arrow(input)) => list::select(&mut songs, input),
+            None => {}
+        }
+    });
+    listen("songs", "dblclick", page, |page, event: MouseEvent| {
+        if let Some(Click::Song(_)) = list::clicked(&event) {
+            spawn_local(play(page.clone()));
+        }
+    });
 }
 
-async fn load_charts(page: Rc<Page>) {
-    let selection = page.selection.get() + 1;
-    page.selection.set(selection);
-    page.charts.take();
-    set_options("chart", []);
+impl Page {
+    fn library(&self) -> Rc<Library> {
+        self.library.borrow().clone()
+    }
+}
 
-    let path = element::<HtmlSelectElement>("chart-file").value();
-    if path.is_empty() {
-        show_error("There is no chart file (.bms, .bme, .bml, .pms, .ojn, .pak, .vos) among the picked files.");
+fn add_files(page: &Rc<Page>, files: impl IntoIterator<Item = (String, File)>) {
+    let library = page.library();
+    let chart_files = Rc::make_mut(&mut library.files.borrow_mut()).add(files);
+    library.to_scan.borrow_mut().extend(chart_files);
+    show_status("");
+
+    spawn_local(scan(page.clone()));
+}
+
+/// Lists the charts in the files that are to be scanned. Stops when a song is played, as the page has only one thread.
+async fn scan(page: Rc<Page>) {
+    let library = page.library();
+    if mem::replace(&mut library.songs.borrow_mut().is_scanning, true) {
         return;
     }
-    show_status("Reading the song…");
-    painted().await;
-
-    let files = page.files.borrow().clone();
-    let result = files.load(&path).await;
-    if page.selection.get() != selection {
-        return;
-    }
-    match result {
-        Ok(charts) => {
-            let label = |chart: &Chart| format!("{chart} {} lanes, {} notes", chart.lane_count, chart.notes.len());
-            set_options("chart", charts.iter().enumerate().map(|(index, chart)| (label(chart), index.to_string())));
-            page.charts.replace(charts);
-            show_status("");
+    let next = || {
+        if page.is_playing.get() {
+            None
+        } else {
+            library.to_scan.borrow_mut().pop_front()
         }
-        Err(error) => show_error(&format!("{error:#}")),
+    };
+
+    // Files that are added while the last ones are scanned need another round.
+    while let Some(first) = next() {
+        let paths = iter::once(first).chain(iter::from_fn(next));
+        let scans = stream::iter(paths).map(async |path| {
+            let files = library.files.borrow().clone();
+            let infos = files.scan(&path).await;
+
+            (path, infos)
+        });
+        let mut scans = pin!(scans.buffer_unordered(files::CONCURRENT_READS));
+
+        let mut charts = Vec::new();
+        let mut updated = Date::now();
+        while let Some((path, infos)) = scans.next().await {
+            match infos {
+                Ok(infos) => {
+                    let infos = infos.into_iter().enumerate();
+                    charts.extend(infos.map(|(index, info)| ListedChart::new(PathBuf::from(&path), index, info)));
+                }
+                Err(error) => tracing::warn!("{path} is left out: {error:#}"),
+            }
+            if Date::now() - updated > LIST_UPDATE_TIME {
+                add_charts(&page, &library, mem::take(&mut charts));
+                updated = Date::now();
+            }
+        }
+        add_charts(&page, &library, charts);
+    }
+    library.songs.borrow_mut().is_scanning = false;
+    list::show(&page.library().songs.borrow());
+}
+
+fn add_charts(page: &Page, library: &Rc<Library>, charts: Vec<ListedChart>) {
+    // The player may have cleared the list meanwhile.
+    if Rc::ptr_eq(library, &page.library.borrow()) {
+        list::add(&mut library.songs.borrow_mut(), charts);
     }
 }
 
 async fn play(page: Rc<Page>) {
+    let library = page.library();
+    let selected = library.songs.borrow().selected_chart().map(|chart| (chart.file.clone(), chart.index));
+    let Some((file, index)) = selected else {
+        show_error("There is no song in the list. Add files with charts (.bms, .bme, .bml, .pms, .ojn, .pak, .vos).");
+        return;
+    };
+    if page.is_playing.replace(true) {
+        return;
+    }
     element::<HtmlFieldSetElement>("controls").set_disabled(true);
-    show_status("Preparing the song…");
+    show_status("Loading the song…");
     painted().await;
 
-    match prepare(&page).await {
+    let files = library.files.borrow().clone();
+    match prepare(&files, &file.to_string_lossy(), index).await {
         Ok(mut app) => {
             show_status("");
             element::<HtmlElement>("setup").set_hidden(true);
-            app.add_systems(Last, return_to_setup).run();
+            app.insert_non_send(page).add_systems(Last, return_to_setup).run();
         }
         Err(error) => {
             show_error(&format!("{error:#}"));
-            enable_controls();
+            enable_controls(&page);
         }
     }
 }
 
-async fn prepare(page: &Page) -> anyhow::Result<App> {
-    let index = element::<HtmlSelectElement>("chart").selected_index() as usize;
-    let chart = page.charts.borrow()[index].clone();
+async fn prepare(files: &PickedFiles, path: &str, index: usize) -> anyhow::Result<App> {
     let soundfont = match element::<HtmlInputElement>("soundfont").files().and_then(|files| files.get(0)) {
         Some(file) => Some(files::read(&file).await?.into()),
         None => None,
@@ -130,10 +238,10 @@ async fn prepare(page: &Page) -> anyhow::Result<App> {
         soundfont,
     };
 
-    Ok(ryg_app::app(chart, options)?)
+    Ok(ryg_app::app(files.load(path, index).await?, options)?)
 }
 
-fn return_to_setup(mut exits: MessageReader<AppExit>, snapshot: Res<Snapshot>) {
+fn return_to_setup(mut exits: MessageReader<AppExit>, snapshot: Res<Snapshot>, page: NonSend<Rc<Page>>) {
     if exits.read().next().is_none() {
         return;
     }
@@ -144,13 +252,17 @@ fn return_to_setup(mut exits: MessageReader<AppExit>, snapshot: Res<Snapshot>) {
     element::<HtmlInputElement>("speed").set_value_as_number(snapshot.settings.speed.into());
     element::<HtmlInputElement>("volume").set_value_as_number(snapshot.settings.volume.into());
     element::<HtmlElement>("setup").set_hidden(false);
-    enable_controls();
+    enable_controls(&page);
 }
 
-fn enable_controls() {
+/// Lets the player choose again after a song.
+fn enable_controls(page: &Rc<Page>) {
+    page.is_playing.set(false);
     element::<HtmlFieldSetElement>("controls").set_disabled(false);
-    // Disabling them has taken the focus away from the button.
-    element::<HtmlElement>("play").focus().expect("focusing does not throw");
+    list::show_selected(&page.library().songs.borrow());
+    element::<HtmlElement>("songs").focus().expect("focusing does not throw");
+
+    spawn_local(scan(page.clone()));
 }
 
 fn show_status(text: &str) {
@@ -163,18 +275,9 @@ fn show_error(text: &str) {
     element::<HtmlElement>("error").set_text_content(Some(text));
 }
 
-/// Replaces the options of a select element by (label, value) pairs.
-fn set_options(id: &str, options: impl IntoIterator<Item = (String, String)>) {
-    let select = element::<HtmlSelectElement>(id);
-    select.set_length(0);
-    for (label, value) in options {
-        let option = HtmlOptionElement::new_with_text_and_value(&label, &value).expect("option elements can be created");
-        select.append_child(&option).expect("select elements take options");
-    }
-}
-
-fn listen(id: &str, event: &str, handler: impl Fn(Event) + 'static) {
-    let handler = Closure::<dyn Fn(Event)>::new(handler).into_js_value();
+fn listen<E: FromWasmAbi + 'static>(id: &str, event: &str, page: &Rc<Page>, handler: impl Fn(&Rc<Page>, E) + 'static) {
+    let page = page.clone();
+    let handler = Closure::<dyn Fn(E)>::new(move |event| handler(&page, event)).into_js_value();
     element::<HtmlElement>(id)
         .add_event_listener_with_callback(event, handler.unchecked_ref())
         .expect("listeners can be added");

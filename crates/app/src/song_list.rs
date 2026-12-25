@@ -21,7 +21,7 @@ use ryg_session::Settings;
 
 use crate::{
     BACKGROUND, Game, Options, Screen, Snapshot, Stage, WINDOW_SIZE,
-    songs::{ListInput, ListedChart, ROW_COUNT, Row, Songs},
+    songs::{Column, ListInput, ListedChart, Songs},
 };
 
 const MARGIN: f32 = 20.0;
@@ -30,6 +30,7 @@ const ROW_HEIGHT: f32 = 46.0;
 /// Of the second line of a row. The title has the first one for itself.
 const DETAIL_HEIGHT: f32 = 18.0;
 const ARROW_SIZE: f32 = 12.0;
+const ROW_COUNT: usize = 13;
 /// The selected song is always in this one, so songs that arrive move the others instead of it.
 const SELECTED_ROW: usize = ROW_COUNT / 2;
 
@@ -139,17 +140,6 @@ enum Arrow {
 struct Cell {
     row: usize,
     column: Column,
-}
-
-#[derive(Clone, Copy)]
-enum Column {
-    Title,
-    Artist,
-    Name,
-    Position,
-    Lanes,
-    Notes,
-    Bpm,
 }
 
 pub fn add_to(app: &mut App, list: SongList) {
@@ -297,20 +287,22 @@ fn arrow_image() -> Image {
 
 fn receive_charts(mut arrivals: ResMut<Arrivals>, mut songs: ResMut<Songs>) {
     let mut arrived = Vec::new();
+    let mut is_scanning = true;
     loop {
         match arrivals.0.get().try_recv() {
             Ok(chart) => arrived.push(chart),
             Err(TryRecvError::Empty) => break,
             Err(TryRecvError::Disconnected) => {
-                if !songs.is_complete {
-                    songs.is_complete = true;
-                }
+                is_scanning = false;
                 break;
             }
         }
     }
     if !arrived.is_empty() {
         songs.add(arrived);
+    }
+    if songs.is_scanning != is_scanning {
+        songs.is_scanning = is_scanning;
     }
 }
 
@@ -330,7 +322,7 @@ fn finish_loading(mut loader: ResMut<Loader>) {
 
 fn handle_input(mut inputs: MessageReader<ListInput>, mut songs: ResMut<Songs>, mut loader: ResMut<Loader>, snapshot: Option<Res<Snapshot>>) {
     for &input in inputs.read() {
-        songs.select(input);
+        songs.select(input, ROW_COUNT);
         if matches!(loader.state, LoadState::Loading(_)) {
             continue;
         }
@@ -350,37 +342,23 @@ fn show_songs(songs: Res<Songs>, mut cells: Query<(Ref<Cell>, &mut Text2d)>, cou
             continue;
         }
         let song = (songs.selected() + cell.row).checked_sub(SELECTED_ROW);
-        let shown = song.and_then(|song| songs.row(song)).map(|row| cell_text(&row, cell.column));
+        let shown = song.and_then(|song| songs.row(song)).map(|row| row.text(cell.column));
         text.map_unchanged(|text| &mut text.0).set_if_neq(shown.unwrap_or_default());
     }
-    let position = if songs.len() == 0 { 0 } else { songs.selected() + 1 };
-    let scanning = if songs.is_complete { "" } else { "  SCANNING..." };
+    let position = if songs.song_count() == 0 { 0 } else { songs.selected() + 1 };
+    let scanning = if songs.is_scanning { "  SCANNING..." } else { "" };
     count
         .into_inner()
         .map_unchanged(|text| &mut text.0)
-        .set_if_neq(format!("{position} / {}{scanning}", songs.len()));
-}
-
-fn cell_text(row: &Row, column: Column) -> String {
-    let info = &row.chart.info;
-    match column {
-        Column::Title => info.title.clone(),
-        Column::Artist => info.artist.clone(),
-        Column::Name => info.name.clone(),
-        Column::Position if row.chart_count == 1 => String::new(),
-        Column::Position => format!("{}/{}", row.position + 1, row.chart_count),
-        Column::Lanes => format!("{}K", info.lane_count),
-        Column::Notes => info.note_count.map(|count| format!("{count} notes")).unwrap_or_default(),
-        Column::Bpm => format!("{:.0} BPM", info.bpm),
-    }
+        .set_if_neq(format!("{position} / {}{scanning}", songs.song_count()));
 }
 
 fn show_arrows(songs: Res<Songs>, mut arrows: Query<(&Arrow, &mut Visibility)>) {
     let row = songs.row(songs.selected());
     for (arrow, mut visibility) in &mut arrows {
         let has_more = row.as_ref().is_some_and(|row| match arrow {
-            Arrow::Left => row.position > 0,
-            Arrow::Right => row.position + 1 < row.chart_count,
+            Arrow::Left => row.has_previous(),
+            Arrow::Right => row.has_next(),
         });
         visibility.set_if_neq(if has_more { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -389,7 +367,7 @@ fn show_arrows(songs: Res<Songs>, mut arrows: Query<(&Arrow, &mut Visibility)>) 
 fn show_status(songs: Res<Songs>, loader: Res<Loader>, text: Single<(&mut Text2d, &mut TextColor), With<StatusText>>) {
     let (text, mut color) = text.into_inner();
     let (shown, shown_color) = match &loader.state {
-        LoadState::Idle if songs.is_complete && songs.len() == 0 => ("There are no charts.", DETAIL_COLOR),
+        LoadState::Idle if !songs.is_scanning && songs.song_count() == 0 => ("There are no charts.", DETAIL_COLOR),
         LoadState::Idle => ("LEFT AND RIGHT FOR THE DIFFICULTY, ENTER TO PLAY, ESC TO QUIT", DETAIL_COLOR),
         LoadState::Loading(_) => ("LOADING...", Color::WHITE),
         LoadState::Failed(error) => (error.as_str(), ERROR_COLOR),

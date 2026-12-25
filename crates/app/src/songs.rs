@@ -6,9 +6,6 @@ use bevy::prelude::*;
 use ryg_chart::ChartInfo;
 use ryg_loader::SongKey;
 
-/// How many songs the list shows at once.
-pub const ROW_COUNT: usize = 13;
-
 /// A chart to choose, known by its file and its index among the charts of that file.
 pub struct ListedChart {
     pub file: PathBuf,
@@ -54,7 +51,8 @@ pub struct Songs {
     /// Whether the player has moved the selection. Until then it stays at the top.
     is_chosen: bool,
     preferred: Difficulty,
-    pub is_complete: bool,
+    /// Whether more may be found.
+    pub is_scanning: bool,
 }
 
 /// What the player has chosen last in a song, to select a similar chart in others.
@@ -68,14 +66,50 @@ struct Difficulty {
 /// What the list shows of a song.
 pub struct Row<'a> {
     /// The chart that is selected, or would be when the song is.
-    pub chart: &'a ListedChart,
+    chart: &'a ListedChart,
     /// Index of it among the charts of the song.
     pub position: usize,
-    pub chart_count: usize,
+    chart_count: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Column {
+    Title,
+    Artist,
+    Name,
+    /// Which one of the charts of the song this is.
+    Position,
+    Lanes,
+    Notes,
+    Bpm,
+}
+
+impl Row<'_> {
+    pub fn has_previous(&self) -> bool {
+        self.position > 0
+    }
+
+    pub fn has_next(&self) -> bool {
+        self.position + 1 < self.chart_count
+    }
+
+    pub fn text(&self, column: Column) -> String {
+        let info = &self.chart.info;
+        match column {
+            Column::Title => info.title.clone(),
+            Column::Artist => info.artist.clone(),
+            Column::Name => info.name.clone(),
+            Column::Position if self.chart_count == 1 => String::new(),
+            Column::Position => format!("{}/{}", self.position + 1, self.chart_count),
+            Column::Lanes => format!("{}K", info.lane_count),
+            Column::Notes => info.note_count.map(|count| format!("{count} notes")).unwrap_or_default(),
+            Column::Bpm => format!("{:.0} BPM", info.bpm),
+        }
+    }
 }
 
 impl Songs {
-    pub fn len(&self) -> usize {
+    pub fn song_count(&self) -> usize {
         self.ranges.len()
     }
 
@@ -131,18 +165,16 @@ impl Songs {
         self.selected = self.ranges.partition_point(|range| range.end <= self.selected_chart);
     }
 
-    /// Moves the selection.
-    pub fn select(&mut self, input: ListInput) {
+    /// Moves the selection. A page has `page_size` songs.
+    pub fn select(&mut self, input: ListInput, page_size: usize) {
         let Some(range) = self.ranges.get(self.selected).cloned() else {
             return;
         };
-        self.is_chosen = true;
-
         let song = match input {
             ListInput::Up => self.selected.saturating_sub(1),
             ListInput::Down => self.selected + 1,
-            ListInput::PageUp => self.selected.saturating_sub(ROW_COUNT),
-            ListInput::PageDown => self.selected + ROW_COUNT,
+            ListInput::PageUp => self.selected.saturating_sub(page_size),
+            ListInput::PageDown => self.selected + page_size,
             ListInput::First => 0,
             ListInput::Last => usize::MAX,
             ListInput::Left | ListInput::Right => {
@@ -153,11 +185,17 @@ impl Songs {
                 };
                 self.selected_chart = chart.clamp(range.start, range.end - 1);
                 self.preferred = self.difficulty(&range, self.selected_chart);
+                self.is_chosen = true;
                 return;
             }
             ListInput::Play => return,
         };
-        let song = song.min(self.ranges.len() - 1);
+        self.select_song(song.min(self.ranges.len() - 1));
+    }
+
+    /// Selects the song in a row.
+    pub fn select_song(&mut self, song: usize) {
+        self.is_chosen = true;
         if song != self.selected {
             self.selected = song;
             self.selected_chart = self.preferred_chart(&self.ranges[song]);
@@ -217,7 +255,7 @@ mod tests {
         songs.add(vec![chart("c.vos", "C", 7, 1), chart("x.vos", "X", 7, 1)]);
         assert_eq!(selected(&songs), "c.vos");
 
-        songs.select(ListInput::Down);
+        songs.select(ListInput::Down, 13);
         songs.add(vec![
             chart("a.vos", "A", 7, 1),
             chart("m/5n.bms", "M", 6, 3),
@@ -245,11 +283,11 @@ mod tests {
         ]);
 
         for input in [ListInput::Right, ListInput::Right, ListInput::Right, ListInput::Down] {
-            songs.select(input);
+            songs.select(input, 13);
         }
         assert_eq!(selected(&songs), "b.vos");
 
-        songs.select(ListInput::Down);
+        songs.select(ListInput::Down, 13);
         assert_eq!(selected(&songs), "c/7h.bms");
     }
 
@@ -272,7 +310,7 @@ mod tests {
         other_tempo.bpm = 90.0;
         songs.add(vec![ListedChart::new("v/5.vos".into(), 0, other_tempo)]);
 
-        let counts = (0..songs.len()).map(|song| songs.row(song).unwrap().chart_count);
+        let counts = (0..songs.song_count()).map(|song| songs.row(song).unwrap().chart_count);
         assert_eq!(counts.collect::<Vec<_>>(), [1, 1, 2, 1, 1, 1, 1, 2, 1]);
     }
 }

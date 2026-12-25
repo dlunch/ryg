@@ -4877,6 +4877,7 @@ dependencies = [
  "ryg-app",
  "ryg-chart",
  "ryg-loader",
+ "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

@@ -19,7 +19,7 @@ canvas {
 
 main {
   box-sizing: border-box;
-  max-width: 40rem;
+  max-width: 48rem;
   margin: 0 auto;
   padding: 2rem 1rem;
 }
@@ -59,8 +59,87 @@ section {
   font-size: 0.9rem;
 }
 
+#songs {
+  grid-column: 1 / -1;
+  height: 480px;
+  overflow-y: scroll;
+  border: 1px solid #2c2c3a;
+}
+
+#rows {
+  position: relative;
+}
+
+/* The height is known to list.rs. */
+[role="option"] {
+  box-sizing: border-box;
+  position: absolute;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0.75rem minmax(0, 1fr) 0.75rem 2.5rem 2rem 5rem 4.5rem;
+  column-gap: 0.4rem;
+  align-items: center;
+  width: 100%;
+  height: 48px;
+  padding: 0.1rem 0.6rem;
+  border-bottom: 1px solid #1a1a24;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: #9c9caa;
+  cursor: default;
+  user-select: none;
+}
+
+[role="option"] > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[aria-selected="true"] {
+  background: #292e42;
+}
+
+.title {
+  grid-column: 1 / -1;
+  font-size: 1rem;
+  color: #fff;
+}
+
+.previous,
+.next {
+  display: block;
+  height: 0.75rem;
+  background: #fff;
+  cursor: pointer;
+}
+
+.previous {
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+}
+
+.next {
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.previous[hidden],
+.next[hidden] {
+  visibility: hidden;
+}
+
+.notes,
+.bpm {
+  text-align: right;
+}
+
+#count {
+  margin: 0;
+}
+
+#clear {
+  justify-self: end;
+}
+
 input,
-select,
 button {
   font: inherit;
 }

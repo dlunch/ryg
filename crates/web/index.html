@@ -21,26 +21,39 @@
       addEventListener("unhandledrejection", crashed);
     </script>
   </head>
-  <body>
+  <body id="page">
+    <template id="row">
+      <div role="option">
+        <span class="title"></span>
+        <span class="artist"></span>
+        <span class="previous"></span>
+        <span class="name"></span>
+        <span class="next"></span>
+        <span class="position"></span>
+        <span class="lanes"></span>
+        <span class="notes"></span>
+        <span class="bpm"></span>
+      </div>
+    </template>
     <main id="setup">
       <h1>ryg</h1>
       <p>A falling-note keyboard game for charts on your own disk. The files stay on this computer.</p>
       <form id="form" autocomplete="off">
         <fieldset id="controls" disabled>
           <section>
-            <h2>Song</h2>
+            <h2>Songs</h2>
             <p class="hint">
-              Pick the folder of a song, or its chart together with every file it needs: the samples of a .bms, the .ojm of an .ojn, the patches of
-              a .pak.
+              Add folders with songs, or drop them here. A chart needs the files that belong to it: the samples of a .bms, the .ojm of an .ojn, the
+              patches of a .pak.
             </p>
-            <label for="folder">Folder</label>
+            <label for="folder">Add a folder</label>
             <input id="folder" type="file" webkitdirectory />
             <label for="files">or files</label>
             <input id="files" type="file" multiple />
-            <label for="chart-file">Chart file</label>
-            <select id="chart-file" required></select>
-            <label for="chart">Chart</label>
-            <select id="chart" required></select>
+            <div id="songs" role="listbox" tabindex="0" aria-label="Songs"><div id="rows" role="presentation"></div></div>
+            <p id="count"></p>
+            <button id="clear" type="button">Clear the list</button>
+            <p class="hint">Up and Down choose the song, Left and Right its difficulty, and Enter plays it.</p>
           </section>
           <section>
             <h2>Options</h2>

@@ -2,9 +2,7 @@ use ryg_player::InputKind;
 use ryg_session::Step;
 use web_time::Instant;
 
-use crate::Game;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::songs::ListInput;
+use crate::{Game, songs::ListInput};
 
 /// What an event calls a physical key.
 #[cfg(not(target_arch = "wasm32"))]
@@ -89,22 +87,22 @@ pub fn for_lane_count(lane_count: u8) -> Option<&'static [Key]> {
 }
 
 /// What `code` does in the song list. `is_repeat` tells that the key has been held down for a while.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn for_list(code: &Code, is_repeat: bool) -> Option<ListInput> {
-    use winit::keyboard::KeyCode;
+    let keys = [
+        (code!(ArrowUp), ListInput::Up),
+        (code!(ArrowDown), ListInput::Down),
+        (code!(ArrowLeft), ListInput::Left),
+        (code!(ArrowRight), ListInput::Right),
+        (code!(PageUp), ListInput::PageUp),
+        (code!(PageDown), ListInput::PageDown),
+        (code!(Home), ListInput::First),
+        (code!(End), ListInput::Last),
+        (code!(Enter), ListInput::Play),
+        (code!(NumpadEnter), ListInput::Play),
+    ];
+    let (_, input) = keys.into_iter().find(|(key, _)| *key == code)?;
 
-    Some(match code {
-        KeyCode::ArrowUp => ListInput::Up,
-        KeyCode::ArrowDown => ListInput::Down,
-        KeyCode::ArrowLeft => ListInput::Left,
-        KeyCode::ArrowRight => ListInput::Right,
-        KeyCode::PageUp => ListInput::PageUp,
-        KeyCode::PageDown => ListInput::PageDown,
-        KeyCode::Home => ListInput::First,
-        KeyCode::End => ListInput::Last,
-        KeyCode::Enter | KeyCode::NumpadEnter if !is_repeat => ListInput::Play,
-        _ => return None,
-    })
+    (!is_repeat || !matches!(input, ListInput::Play)).then_some(input)
 }
 
 /// Passes a key that went down or up at `at` on to the session.
