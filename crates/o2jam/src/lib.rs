@@ -22,8 +22,6 @@ pub enum Error {
     InvalidMeasureLength(f32),
     #[error("invalid tempo {0}")]
     InvalidTempo(f32),
-    #[error("cannot read the sound container {name}")]
-    ReadSounds { name: String, source: io::Error },
     #[error("unknown sound container signature {0:?}")]
     UnknownContainer([u8; 4]),
     #[error("unknown M30 encryption {0}")]
@@ -32,13 +30,14 @@ pub enum Error {
     UnknownSampleKind(u32),
 }
 
-/// Loads the three difficulties of an `.ojn` file, from easy to hard. `read_file` returns the content of a file next to it by name.
-pub fn load(ojn: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
-    let song = ojn::Song::parse(ojn)?;
-    let name = song.sound_file();
-    let container = read_file(&name).map_err(|source| Error::ReadSounds { name, source })?;
+/// The name of the `.ojm` file that belongs to the `.ojn` file `ojn` and is next to it.
+pub fn sound_file(ojn: &[u8]) -> Result<String, Error> {
+    Ok(ojn::Song::parse(ojn)?.sound_file())
+}
 
-    song.charts(&ojm::load(&container)?)
+/// Loads the three difficulties of an `.ojn` file, from easy to hard. `ojm` is the content of its `sound_file`.
+pub fn load(ojn: &[u8], ojm: &[u8]) -> Result<Vec<Chart>, Error> {
+    ojn::Song::parse(ojn)?.charts(&ojm::load(ojm)?)
 }
 
 /// Describes the charts that `load` returns for the `.ojn` file `ojn`, of which only the header is read.

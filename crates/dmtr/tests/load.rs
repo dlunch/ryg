@@ -1,7 +1,7 @@
-use std::io::{Cursor, ErrorKind};
+use std::{collections::HashMap, io::Cursor};
 
 use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound, VoiceId};
-use ryg_dmtr::{Error, load, scan};
+use ryg_dmtr::{Error, load, other_paks, scan};
 
 #[expect(dead_code)]
 #[path = "../src/keys.rs"]
@@ -133,11 +133,13 @@ const SNARE: &[u8] = b"contents of snare.ogg";
 /// Opens the first of `files` with the others next to it.
 fn load_files(files: &[(&str, &[u8])]) -> Result<Vec<Chart>, Error> {
     let ((opened, content), others) = files.split_first().unwrap();
-    load(opened, content, &|name| {
+    let files = other_paks(opened, |name| {
         assert!(!name.eq_ignore_ascii_case(opened), "{name} is already open");
         let file = others.iter().find(|(other, _)| name.eq_ignore_ascii_case(other));
-        file.map(|(_, content)| content.to_vec()).ok_or_else(|| ErrorKind::NotFound.into())
-    })
+        file.map(|(_, content)| (*content).into())
+    });
+
+    load(opened, content, &files)
 }
 
 /// Loads a pak with the given patterns and both sounds.
@@ -326,9 +328,7 @@ fn merges_patches_from_any_pak_of_the_song() {
     }
 
     let without_base = load_files(&[files[1]]);
-    assert!(matches!(without_base, Err(Error::Read { name, .. }) if name == "Song_test.pak"));
-    let unreadable_patch = load("Song_test.pak", &base, &|_| Err(ErrorKind::PermissionDenied.into()));
-    assert!(matches!(unreadable_patch, Err(Error::Read { name, .. }) if name == "Song_test_0001.pak"));
+    assert!(matches!(without_base, Err(Error::MissingPak(name)) if name == "Song_test.pak"));
 }
 
 #[test]
@@ -351,15 +351,9 @@ fn scans_what_a_song_list_shows_without_the_sounds() {
     // The sound is the last entry, in front of the directory.
     let sound_end = base.len() - 24;
     base[sound_end - 10] ^= 1;
-    let open_file = |name: &str| match name {
-        "Song_test_0001.pak" => Ok(Cursor::new(patch.as_slice())),
-        _ => Err(ErrorKind::NotFound.into()),
-    };
-    assert!(matches!(
-        load("Song_test.pak", &base, &|_| Err(ErrorKind::NotFound.into())),
-        Err(Error::Checksum(_))
-    ));
-    let scanned = scan("Song_test.pak", Cursor::new(base.as_slice()), &open_file).unwrap();
+    assert!(matches!(load_files(&[("Song_test.pak", &base)]), Err(Error::Checksum(_))));
+    let files = HashMap::from([("Song_test_0001.pak".to_owned(), Cursor::new(patch.as_slice()))]);
+    let scanned = scan("Song_test.pak", Cursor::new(base.as_slice()), files).unwrap();
     assert_eq!(scanned.into_iter().map(shown).collect::<Vec<_>>(), expected);
 }
 

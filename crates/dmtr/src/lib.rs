@@ -6,8 +6,10 @@ mod pak;
 mod pattern;
 
 use std::{
-    borrow::Cow,
+    collections::HashMap,
     io::{self, Cursor, ErrorKind, Read, Seek},
+    iter,
+    sync::Arc,
 };
 
 use ryg_chart::{Chart, ChartInfo};
@@ -16,10 +18,10 @@ use crate::pak::Pak;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("cannot read {name}")]
-    Read { name: String, source: io::Error },
+    #[error("{0} is missing")]
+    MissingPak(String),
     #[error("cannot read the pak")]
-    ReadPak(#[source] io::Error),
+    Read(#[source] io::Error),
     #[error("not a DJMax Trilogy pak")]
     NotPak,
     #[error("unexpected end of the pak")]
@@ -50,23 +52,35 @@ impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
         match error.kind() {
             ErrorKind::UnexpectedEof => Self::TruncatedPak,
-            _ => Self::ReadPak(error),
+            _ => Self::Read(error),
         }
     }
 }
 
+/// The other paks of the song that the pak `file_name` belongs to, by name. `find` looks up a file next to it by name, without regard to case.
+pub fn other_paks<T>(file_name: &str, find: impl Fn(&str) -> Option<T>) -> HashMap<String, T> {
+    pak_names(file_name)
+        .filter(|name| !name.eq_ignore_ascii_case(file_name))
+        .map_while(|name| find(&name).map(|file| (name, file)))
+        .collect()
+}
+
 /// Loads the patterns of a song, by key mode and then from easy to hard. `pak` is the content of `file_name`, either the base pak of the song or
-/// one of its patches. `read_file` returns a file next to it by name, without regard to case: the other paks of the song.
-pub fn load(file_name: &str, pak: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
-    let open_file = |name: &str| Ok(Cursor::new(Cow::Owned(read_file(name)?)));
-    let pak = read_paks(file_name, Cursor::new(Cow::Borrowed(pak)), &open_file, |_| true)?;
+/// one of its patches, and `files` has the contents of its `other_paks`.
+pub fn load(file_name: &str, pak: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart>, Error> {
+    let pak = read_paks(
+        file_name,
+        Cursor::new(pak),
+        |name| files.get(name).map(|file| Cursor::new(&file[..])),
+        |_| true,
+    )?;
 
     chart::load(&pak)
 }
 
 /// Describes the charts that `load` returns. Of the paks, only the patterns and the headers of the other entries are read.
-pub fn scan<F: Read + Seek>(file_name: &str, pak: F, open_file: &dyn Fn(&str) -> io::Result<F>) -> Result<Vec<ChartInfo>, Error> {
-    let pak = read_paks(file_name, pak, open_file, |path| path.ends_with(b".pt"))?;
+pub fn scan<F: Read + Seek>(file_name: &str, pak: F, mut files: HashMap<String, F>) -> Result<Vec<ChartInfo>, Error> {
+    let pak = read_paks(file_name, pak, |name| files.remove(name), |path| path.ends_with(b".pt"))?;
 
     chart::scan(&pak)
 }
@@ -79,30 +93,32 @@ pub fn patched_song(file_name: &str) -> Option<&str> {
     (number.len() == 4 && number.bytes().all(|byte| byte.is_ascii_digit())).then_some(song)
 }
 
-/// Gathers the base pak `<song>.pak` and its patches in the order in which they replace each other's files. The content of an entry is read if
-/// `is_needed` says so of its lower-case path.
+/// The names that the paks of the song of `file_name` have: the base pak `<song>.pak` and its patches, in the order in which they replace each
+/// other's files. The song has those up to the first name without a file.
+fn pak_names(file_name: &str) -> impl Iterator<Item = String> {
+    let song = patched_song(file_name).unwrap_or_else(|| file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem));
+
+    iter::once(format!("{song}.pak")).chain((1..=9999).map(move |patch| format!("{song}_{patch:04}.pak")))
+}
+
+/// Gathers the paks of a song: `opened`, which is `file_name`, and those that `take` returns by name. The content of an entry is read if `is_needed`
+/// says so of its lower-case path.
 fn read_paks<F: Read + Seek>(
     file_name: &str,
     mut opened: F,
-    open_file: &dyn Fn(&str) -> io::Result<F>,
+    mut take: impl FnMut(&str) -> Option<F>,
     is_needed: impl Fn(&[u8]) -> bool,
 ) -> Result<Pak, Error> {
-    let song = patched_song(file_name).unwrap_or_else(|| file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem));
-
     let mut pak = Pak::default();
-    for patch in 0..=9999 {
-        let name = match patch {
-            0 => format!("{song}.pak"),
-            _ => format!("{song}_{patch:04}.pak"),
-        };
+    for (patch, name) in pak_names(file_name).enumerate() {
         if name.eq_ignore_ascii_case(file_name) {
             pak.add(&mut opened, &is_needed)?;
             continue;
         }
-        match open_file(&name) {
-            Ok(mut file) => pak.add(&mut file, &is_needed)?,
-            Err(error) if patch > 0 && error.kind() == ErrorKind::NotFound => break,
-            Err(source) => return Err(Error::Read { name, source }),
+        match take(&name) {
+            Some(mut file) => pak.add(&mut file, &is_needed)?,
+            None if patch > 0 => break,
+            None => return Err(Error::MissingPak(name)),
         }
     }
 

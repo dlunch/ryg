@@ -11,6 +11,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true }
 
 ryg-app = { workspace = true }
+ryg-chart = { workspace = true }
 ryg-loader = { workspace = true }

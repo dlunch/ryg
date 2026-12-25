@@ -1,8 +1,10 @@
 //! Finds chart files and picks the parser for each by its extension.
 
 use std::{
+    collections::HashMap,
     io::{self, Read, Seek},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use ryg_chart::{Chart, ChartInfo};
@@ -14,6 +16,8 @@ pub enum Error {
     UnsupportedExtension(String),
     #[error("cannot read the chart file")]
     Read(#[from] io::Error),
+    #[error("{0} is missing")]
+    MissingFile(String),
     #[error(transparent)]
     Bms(#[from] ryg_bms::Error),
     #[error(transparent)]
@@ -72,30 +76,54 @@ pub fn path_components(path: &str) -> impl Iterator<Item = String> {
         .map(str::to_lowercase)
 }
 
-/// Parses every chart in the file `file_name` with contents `data`. `read_file` returns a file the chart refers to, by its
-/// path relative to the chart file.
-pub fn load(file_name: &str, data: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
+/// The files that `load` needs besides the chart file `file_name` with contents `data`, by the name to pass them on with. `find` looks up a file by its
+/// path relative to the chart file, as described at `path_components`.
+pub fn files_to_load<T>(file_name: &str, data: &[u8], find: impl Fn(&str) -> Option<T>) -> Result<HashMap<String, T>, Error> {
     Ok(match Format::from_file_name(file_name)? {
-        Format::Bms => ryg_bms::load(data, read_file)?,
-        Format::Dmtr => ryg_dmtr::load(file_name, data, read_file)?,
-        Format::O2jam => ryg_o2jam::load(data, read_file)?,
+        Format::Bms => ryg_bms::sound_files(data, find),
+        Format::Dmtr => ryg_dmtr::other_paks(file_name, find),
+        Format::O2jam => {
+            let name = ryg_o2jam::sound_file(data)?;
+            let file = find(&name).ok_or_else(|| Error::MissingFile(name.clone()))?;
+            HashMap::from([(name, file)])
+        }
+        Format::Vos => HashMap::new(),
+    })
+}
+
+/// Parses every chart in the file `file_name` with contents `data`. `files` has the contents of its `files_to_load`.
+pub fn load(file_name: &str, data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart>, Error> {
+    Ok(match Format::from_file_name(file_name)? {
+        Format::Bms => ryg_bms::load(data, files)?,
+        Format::Dmtr => ryg_dmtr::load(file_name, data, files)?,
+        Format::O2jam => {
+            let name = ryg_o2jam::sound_file(data)?;
+            ryg_o2jam::load(data, files.get(&name).ok_or(Error::MissingFile(name))?)?
+        }
         Format::Vos => ryg_vos::load(data)?,
     })
 }
 
+/// Like `files_to_load`, but the files that `scan` needs.
+pub fn files_to_scan<T>(file_name: &str, find: impl Fn(&str) -> Option<T>) -> Result<HashMap<String, T>, Error> {
+    Ok(match Format::from_file_name(file_name)? {
+        Format::Dmtr => ryg_dmtr::other_paks(file_name, find),
+        Format::Bms | Format::O2jam | Format::Vos => HashMap::new(),
+    })
+}
+
 /// Describes the charts that `load` returns for the file `file_name`, in the same order, without reading sounds or more of `file` than needed.
-/// `open_file` opens a file the chart refers to, by its path relative to the chart file.
-pub fn scan<F: Read + Seek>(file_name: &str, mut file: F, open_file: &dyn Fn(&str) -> io::Result<F>) -> Result<Vec<ChartInfo>, Error> {
+/// `files` are its `files_to_scan`.
+pub fn scan<F: Read + Seek>(file_name: &str, mut file: F, files: HashMap<String, F>) -> Result<Vec<ChartInfo>, Error> {
     let mut data = Vec::new();
 
     Ok(match Format::from_file_name(file_name)? {
         Format::Bms => {
             file.read_to_end(&mut data)?;
             // A chart is the same without its sounds, apart from being silent.
-            let charts = ryg_bms::load(&data, &|_| Err(io::ErrorKind::NotFound.into()))?;
-            charts.iter().map(Chart::info).collect()
+            ryg_bms::load(&data, &HashMap::new())?.iter().map(Chart::info).collect()
         }
-        Format::Dmtr => ryg_dmtr::scan(file_name, file, open_file)?,
+        Format::Dmtr => ryg_dmtr::scan(file_name, file, files)?,
         Format::O2jam => ryg_o2jam::scan(file)?,
         Format::Vos => {
             file.read_to_end(&mut data)?;

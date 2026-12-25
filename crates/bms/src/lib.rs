@@ -6,7 +6,6 @@ mod source;
 
 use std::{
     collections::{BTreeSet, HashMap},
-    io,
     path::Path,
     sync::Arc,
 };
@@ -50,8 +49,6 @@ pub enum Error {
     NoObjects,
     #[error("long notes in the #LNTYPE 2 notation are not supported")]
     UnsupportedLongNotes,
-    #[error("failed to read {name}")]
-    ReadFile { name: String, source: io::Error },
 }
 
 /// A note of one key, before its lane is known.
@@ -61,17 +58,32 @@ struct KeyNote {
     id: ObjectId,
 }
 
-/// Loads the chart in `data`. `read_file` reads a file named relative to the directory of the chart.
+/// The sound files of the chart in `data`, by name. `find` looks up a file by its path relative to the chart.
+pub fn sound_files<T>(data: &[u8], find: impl Fn(&str) -> Option<T>) -> HashMap<String, T> {
+    let text = encoding::decode(data);
+    let source = Source::parse(&control_flow::resolve(&text));
+
+    source.wavs.values().filter_map(|name| find_sound(name, &find)).collect()
+}
+
+/// Loads the chart in `data`. `files` has the contents of its `sound_files`.
 ///
-/// Sounds whose file does not exist are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
-pub fn load(data: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
+/// Sounds without a file are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
+pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart>, Error> {
     let text = encoding::decode(data);
     let source = Source::parse(&control_flow::resolve(&text));
     if source.measures.is_empty() {
         return Err(Error::NoObjects);
     }
 
-    let samples = load_samples(&source, read_file)?;
+    let samples: HashMap<SampleId, Arc<[u8]>> = source
+        .wavs
+        .iter()
+        .filter_map(|(id, name)| {
+            let (_, content) = find_sound(name, |name| files.get(name).cloned())?;
+            Some((SampleId::from(*id), content))
+        })
+        .collect();
     // Gains above 100% would need headroom that the samples do not have.
     let volume = source.volume.map_or(1.0, |percent| (percent / 100.0).min(1.0) as f32);
     let sound = |id: ObjectId| {
@@ -230,37 +242,13 @@ fn key_notes(source: &Source, background: &mut Vec<Object>) -> Result<Vec<(Chann
     Ok(result)
 }
 
-fn load_samples(source: &Source, read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<HashMap<SampleId, Arc<[u8]>>, Error> {
-    let mut files: HashMap<&str, Option<Arc<[u8]>>> = HashMap::new();
-    let mut samples = HashMap::new();
-    for (id, name) in &source.wavs {
-        let file = match files.get(name) {
-            Some(file) => file.clone(),
-            None => {
-                let file = read_sample(name, read_file)?;
-                files.insert(name, file.clone());
-                file
-            }
-        };
-        if let Some(file) = file {
-            samples.insert(SampleId::from(*id), file);
-        }
-    }
-
-    Ok(samples)
-}
-
-fn read_sample(name: &str, read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Option<Arc<[u8]>>, Error> {
+/// The first file `find` has of those that may hold the sound called `name` in a chart, with the name it was found by.
+fn find_sound<T>(name: &str, find: impl Fn(&str) -> Option<T>) -> Option<(String, T)> {
     let name = name.replace('\\', "/");
     let alternatives = AUDIO_EXTENSIONS.map(|extension| Path::new(&name).with_extension(extension).to_string_lossy().into_owned());
 
-    for candidate in [name].into_iter().chain(alternatives) {
-        match read_file(&candidate) {
-            Ok(data) => return Ok(Some(data.into())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(source) => return Err(Error::ReadFile { name: candidate, source }),
-        }
-    }
-
-    Ok(None)
+    [name]
+        .into_iter()
+        .chain(alternatives)
+        .find_map(|candidate| find(&candidate).map(|file| (candidate, file)))
 }

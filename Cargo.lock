@@ -4765,8 +4765,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "futures-util",
  "ryg-app",
+ "ryg-chart",
  "ryg-loader",
+ "tokio",
 ]
 
 [[package]]
@@ -4838,6 +4841,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "futures-util",
  "js-sys",
  "ryg-app",
  "ryg-chart",

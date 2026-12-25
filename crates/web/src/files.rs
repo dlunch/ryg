@@ -1,15 +1,15 @@
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashMap, HashSet},
-    io,
-};
+use std::collections::BTreeMap;
 
 use anyhow::anyhow;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use js_sys::{Error, Reflect, Uint8Array};
 use ryg_chart::Chart;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{File, FileList};
+
+/// How many files are read at the same time.
+const CONCURRENT_READS: usize = 8;
 
 /// Files the player has picked, by their path in lowercase. Nothing is read from the disk until it is needed.
 #[derive(Default)]
@@ -30,37 +30,17 @@ impl PickedFiles {
             .map(|(path, file)| (path.as_str(), display_path(file)))
     }
 
-    /// Parses the charts in the file at `path`.
-    ///
-    /// Parsers read the files they need synchronously, which a browser cannot do, and only they know which ones. So they are
-    /// told that a file is missing when it has not been read yet, and run again once every file they asked for has been.
+    /// Reads the file at `path` and those it needs, and parses the charts in it.
     pub async fn load(&self, path: &str) -> anyhow::Result<Vec<Chart>> {
         let file = &self.0[path];
         let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
         let data = read(file).await?;
 
-        let mut contents = HashMap::new();
-        loop {
-            let unread = RefCell::new(HashSet::new());
-            let result = ryg_loader::load(&file.name(), &data, &|name| {
-                let path = key(&format!("{directory}/{name}"));
-                if let Some(content) = contents.get(&path) {
-                    return Ok(Vec::clone(content));
-                }
-                if self.0.contains_key(&path) {
-                    unread.borrow_mut().insert(path);
-                }
-                Err(io::Error::new(io::ErrorKind::NotFound, "it is not among the picked files"))
-            });
-            let unread = unread.into_inner();
-            if unread.is_empty() {
-                return Ok(result?);
-            }
-            for path in unread {
-                let content = read(&self.0[&path]).await?;
-                contents.insert(path, content);
-            }
-        }
+        let needed = ryg_loader::files_to_load(&file.name(), &data, |name| self.0.get(&key(&format!("{directory}/{name}"))))?;
+        let reads = stream::iter(needed).map(async |(name, file)| anyhow::Ok((name, read(file).await?.into())));
+        let files = reads.buffer_unordered(CONCURRENT_READS).try_collect().await?;
+
+        Ok(ryg_loader::load(&file.name(), &data, &files)?)
     }
 }
 

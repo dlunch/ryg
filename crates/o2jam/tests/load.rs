@@ -1,10 +1,7 @@
-use std::{
-    io::{self, ErrorKind},
-    iter,
-};
+use std::iter;
 
 use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound};
-use ryg_o2jam::{Error, load, scan};
+use ryg_o2jam::{Error, load, scan, sound_file};
 
 const TAP: u8 = 0;
 const HOLD_START: u8 = 2;
@@ -91,14 +88,8 @@ fn omc(signature: &[u8; 4], key_sounds: &[&[u8]], tracks: &[&[u8]]) -> Vec<u8> {
 const PCM_FORMAT: [u8; 16] = [1, 0, 1, 0, 0x22, 0x56, 0, 0, 0x44, 0xac, 0, 0, 2, 0, 16, 0];
 
 fn load_with(ojn: &[u8], ojm: Vec<u8>) -> Vec<Chart> {
-    let read_file = |name: &str| {
-        if name == "song.ojm" {
-            Ok(ojm.clone())
-        } else {
-            Err(ErrorKind::NotFound.into())
-        }
-    };
-    load(ojn, &read_file).unwrap()
+    assert_eq!(sound_file(ojn).unwrap(), "song.ojm");
+    load(ojn, &ojm).unwrap()
 }
 
 /// `(content, volume, pan)`.
@@ -264,7 +255,7 @@ fn detects_code_page_of_header_strings() {
 #[test]
 fn rejects_malformed_files() {
     let valid = ojn(b"", b"", &[block(0, 2, &[note(1, 0, TAP)])]);
-    let sounds = |_: &str| Ok(m30(&[]));
+    let sounds = m30(&[]);
 
     assert!(matches!(load(&valid[..HEADER_SIZE - 1], &sounds), Err(Error::Truncated(_))));
     assert!(matches!(load(&valid[..valid.len() - 1], &sounds), Err(Error::Truncated(_))));
@@ -276,12 +267,8 @@ fn rejects_malformed_files() {
         load(&ojn(b"", b"", &[block(0, 1, &[(-1f32).to_le_bytes()])]), &sounds),
         Err(Error::InvalidTempo(-1.0))
     ));
-    assert!(matches!(
-        load(&valid, &|_| Err(io::Error::from(ErrorKind::NotFound))),
-        Err(Error::ReadSounds { .. })
-    ));
 
     let mut oversized = m30(&[(KEY, 0, b"key")]);
     oversized[60..64].fill(0xff);
-    assert!(matches!(load(&valid, &|_| Ok(oversized.clone())), Err(Error::Truncated(_))));
+    assert!(matches!(load(&valid, &oversized), Err(Error::Truncated(_))));
 }

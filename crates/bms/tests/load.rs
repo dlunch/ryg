@@ -1,19 +1,14 @@
-use std::{
-    io::{self, ErrorKind},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
-use ryg_bms::{Error, load};
+use ryg_bms::{Error, load, sound_files};
 use ryg_chart::{Beat, BgmAction, Chart, SampleId, Sound};
 
 /// Loads a chart whose directory has the files `a.wav`, `b.ogg` and `drum/c.wav`, each containing its own name.
 fn load_chart(data: impl AsRef<[u8]>) -> Chart {
-    let read_file = |name: &str| match name {
-        "a.wav" | "b.ogg" | "drum/c.wav" => Ok(name.as_bytes().to_vec()),
-        _ => Err(io::Error::from(ErrorKind::NotFound)),
-    };
+    let find = |name: &str| ["a.wav", "b.ogg", "drum/c.wav"].contains(&name).then(|| name.as_bytes().into());
+    let files = sound_files(data.as_ref(), find);
 
-    load(data.as_ref(), &read_file).unwrap().remove(0)
+    load(data.as_ref(), &files).unwrap().remove(0)
 }
 
 /// `(lane, beat, hold end)`
@@ -167,14 +162,12 @@ fn separates_indexes_by_case_in_base_62() {
 
 #[test]
 fn reports_unusable_input() {
-    let not_found = |_: &str| Err(io::Error::from(ErrorKind::NotFound));
-    let denied = |_: &str| Err(io::Error::from(ErrorKind::PermissionDenied));
+    let no_files = HashMap::new();
 
-    assert!(matches!(load(b"\x00\xff#:#1:\n#001", &not_found), Err(Error::NoObjects)));
-    assert!(matches!(load(b"#LNTYPE 2\n#00051:0101", &not_found), Err(Error::UnsupportedLongNotes)));
-    assert!(matches!(load(b"#WAV01 a.wav\n#00011:01", &denied), Err(Error::ReadFile { .. })));
+    assert!(matches!(load(b"\x00\xff#:#1:\n#001", &no_files), Err(Error::NoObjects)));
+    assert!(matches!(load(b"#LNTYPE 2\n#00051:0101", &no_files), Err(Error::UnsupportedLongNotes)));
 
-    let silent = load("#WAV01 a.wav\n#00011:0音1\n#000é:01\n#É é".as_bytes(), &not_found).unwrap();
+    let silent = load("#WAV01 a.wav\n#00011:0音1\n#000é:01\n#É é".as_bytes(), &no_files).unwrap();
     assert!(silent[0].samples.is_empty());
     assert!(!silent[0].samples.contains_key(&SampleId(0)));
 }
