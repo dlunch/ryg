@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{cmp::Ordering, time::Duration};
 
 use bevy::{
     prelude::*,
@@ -6,7 +6,7 @@ use bevy::{
 };
 use ryg_chart::Beat;
 use ryg_player::{Judgment, NoteState};
-use ryg_session::Settings;
+use ryg_session::{Judged, Settings};
 
 use crate::{Screen, Snapshot, Song, WINDOW_SIZE};
 
@@ -85,6 +85,10 @@ pub struct ComboText;
 
 #[derive(Component)]
 pub struct JudgmentText;
+
+/// How early or late the judged key was.
+#[derive(Component)]
+pub struct OffsetText;
 
 #[derive(Component)]
 pub struct SettingText;
@@ -190,6 +194,14 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         TextFont::from_font_size(32.0),
         Text2dShadow::default(),
         Transform::from_xyz(0.0, LANES_CENTER - 60.0, TEXT_LAYER),
+    ));
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        OffsetText,
+        Text2d::default(),
+        TextFont::from_font_size(20.0),
+        Text2dShadow::default(),
+        Transform::from_xyz(0.0, LANES_CENTER - 92.0, TEXT_LAYER),
     ));
 }
 
@@ -302,12 +314,33 @@ pub fn show_combo(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ComboT
 pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor), With<JudgmentText>>) {
     let (text, mut color) = text.into_inner();
     let mut text = text.map_unchanged(|text| &mut text.0);
-    let Some((judgment, _)) = snapshot.judged.filter(|(_, time)| snapshot.time - time < JUDGMENT_DURATION) else {
+    let Some(judged) = recent_judgment(&snapshot) else {
         text.set_if_neq(String::new());
         return;
     };
-    text.set_if_neq(judgment_name(judgment));
-    color.set_if_neq(TextColor(judgment_color(judgment)));
+    text.set_if_neq(judgment_name(judged.judgment));
+    color.set_if_neq(TextColor(judgment_color(judged.judgment)));
+}
+
+pub fn show_offset(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor), With<OffsetText>>) {
+    let (text, mut color) = text.into_inner();
+    let mut text = text.map_unchanged(|text| &mut text.0);
+    let Some(offset) = recent_judgment(&snapshot).and_then(|judged| judged.offset) else {
+        text.set_if_neq(String::new());
+        return;
+    };
+    let milliseconds = (offset * 1000.0).round() as i32;
+    let (label, label_color) = match milliseconds.cmp(&0) {
+        Ordering::Less => (format!("FAST {milliseconds}ms"), Color::srgb(0.50, 0.70, 1.00)),
+        Ordering::Equal => ("0ms".into(), Color::WHITE),
+        Ordering::Greater => (format!("SLOW +{milliseconds}ms"), Color::srgb(1.00, 0.60, 0.75)),
+    };
+    text.set_if_neq(label);
+    color.set_if_neq(TextColor(label_color));
+}
+
+fn recent_judgment(snapshot: &Snapshot) -> Option<Judged> {
+    snapshot.judged.filter(|judged| snapshot.time - judged.time < JUDGMENT_DURATION)
 }
 
 /// Shows a setting for a while after it has changed.

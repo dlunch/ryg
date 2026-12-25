@@ -123,6 +123,7 @@ impl Game {
                     playfield::show_score,
                     playfield::show_combo,
                     playfield::show_judgment,
+                    playfield::show_offset,
                     playfield::show_settings,
                     finish,
                 )

@@ -44,7 +44,7 @@ pub struct Session {
     /// Inputs still to be made when the game plays by itself.
     autoplay: Option<AutoplayInputs>,
     lanes: Vec<Lane>,
-    judged: Option<(Judgment, f64)>,
+    judged: Option<Judged>,
     settings: Settings,
     restarts: u32,
 }
@@ -54,6 +54,15 @@ struct Lane {
     is_down: bool,
     /// Whether the key has gone down since the last frame, to show it even if it is up again.
     was_pressed: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Judged {
+    pub judgment: Judgment,
+    /// How many seconds too late the key went down or up, negative when it was early; `None` if no key was judged.
+    pub offset: Option<f64>,
+    /// When it was made, as `Frame::time`.
+    pub time: f64,
 }
 
 /// What there is to see of the song at one moment.
@@ -66,8 +75,8 @@ pub struct Frame {
     pub lit_lanes: Vec<bool>,
     /// By index into `Chart::notes`.
     pub note_states: Vec<NoteState>,
-    /// The latest judgment and the time it was made at.
-    pub judged: Option<(Judgment, f64)>,
+    /// The latest judgment.
+    pub judged: Option<Judged>,
     pub tally: Tally,
     pub settings: Settings,
     /// How often the song has been started over.
@@ -178,7 +187,7 @@ impl Session {
     fn handle_events(&mut self, time: f64) {
         for event in self.player.drain_events() {
             match event {
-                Event::Judged { judgment, .. } => self.judged = Some((judgment, time)),
+                Event::Judged { judgment, offset, .. } => self.judged = Some(Judged { judgment, offset, time }),
                 Event::Sound { note } => self.audio.play(&self.chart.notes[note], &self.chart.timing),
                 Event::SoundCut { note } => self.audio.cut(&self.chart.notes[note]),
             }

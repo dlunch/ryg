@@ -81,10 +81,11 @@ pub struct LaneInput {
 }
 
 /// `note` is an index into `Chart::notes`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
-    /// A tap, a hold's head or a hold's end was judged.
-    Judged { note: usize, judgment: Judgment },
+    /// A tap, a hold's head or a hold's end was judged. `offset` is how many seconds after the right time the key went down or
+    /// up, negative when it was early. There is none for a miss, nor for a hold kept down to its end.
+    Judged { note: usize, judgment: Judgment, offset: Option<f64> },
     /// The note's sound is to be played now.
     Sound { note: usize },
     /// A hold was released too early; its sound is to stop now.
@@ -161,15 +162,15 @@ impl Player {
                 let NoteTime { start, end } = self.times[note];
                 match self.states[note] {
                     NoteState::Pending if time > start + Judgment::Miss.window() => {
-                        self.judge(note, Judgment::Miss);
+                        self.judge(note, Judgment::Miss, None);
                         if end.is_some() {
-                            self.judge(note, Judgment::Miss);
+                            self.judge(note, Judgment::Miss, None);
                         }
                         self.finish(lane, NoteState::Failed);
                     }
                     // Only the early side of a release is judged, so a key that is still down at the end has done all it can.
                     NoteState::Held if end.is_some_and(|end| time >= end) => {
-                        self.judge(note, Judgment::Perfect);
+                        self.judge(note, Judgment::Perfect, None);
                         self.finish(lane, NoteState::Cleared);
                     }
                     _ => break,
@@ -190,10 +191,11 @@ impl Player {
             (InputKind::Press, NoteState::Pending) => {
                 // A press too early to be judged still sounds the upcoming note, so the lane is never silent.
                 self.events.push(Event::Sound { note });
-                let Some(judgment) = Judgment::of(input.time - start) else {
+                let offset = input.time - start;
+                let Some(judgment) = Judgment::of(offset) else {
                     return;
                 };
-                self.judge(note, judgment);
+                self.judge(note, judgment, Some(offset));
                 if end.is_some() {
                     self.states[note] = NoteState::Held;
                 } else {
@@ -201,15 +203,15 @@ impl Player {
                 }
             }
             (InputKind::Release, NoteState::Held) => {
-                let end = end.expect("only holds are held");
-                match Judgment::of((end - input.time) / RELEASE_LENIENCE) {
+                let offset = input.time - end.expect("only holds are held");
+                match Judgment::of(offset / RELEASE_LENIENCE) {
                     Some(judgment) => {
-                        self.judge(note, judgment);
+                        self.judge(note, judgment, Some(offset));
                         self.finish(lane, NoteState::Cleared);
                     }
                     None => {
                         self.events.push(Event::SoundCut { note });
-                        self.judge(note, Judgment::Miss);
+                        self.judge(note, Judgment::Miss, None);
                         self.finish(lane, NoteState::Failed);
                     }
                 }
@@ -248,9 +250,9 @@ impl Player {
         lane.front += 1;
     }
 
-    fn judge(&mut self, note: usize, judgment: Judgment) {
+    fn judge(&mut self, note: usize, judgment: Judgment, offset: Option<f64>) {
         self.tally.add(judgment);
-        self.events.push(Event::Judged { note, judgment });
+        self.events.push(Event::Judged { note, judgment, offset });
     }
 }
 

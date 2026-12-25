@@ -51,7 +51,7 @@ fn judgments(player: &mut Player) -> Vec<(usize, Judgment)> {
     player
         .drain_events()
         .filter_map(|event| match event {
-            Event::Judged { note, judgment } => Some((note, judgment)),
+            Event::Judged { note, judgment, .. } => Some((note, judgment)),
             Event::Sound { .. } | Event::SoundCut { .. } => None,
         })
         .collect()
@@ -118,7 +118,8 @@ fn hit_note_sounds() {
             Event::Sound { note: 0 },
             Event::Judged {
                 note: 0,
-                judgment: Judgment::Perfect
+                judgment: Judgment::Perfect,
+                offset: Some(0.0)
             }
         ]
     );
@@ -155,6 +156,31 @@ fn hold_release_is_judged_by_how_early_it_is_with_wider_windows() {
     );
     assert_eq!(player.note_states()[0], NoteState::Failed);
     assert_eq!(player.note_states()[1], NoteState::Cleared);
+}
+
+#[test]
+fn offset_is_negative_for_early_inputs_and_absent_without_one() {
+    // Taps hit early and late and not at all, a hold let go early, and one kept down.
+    let mut player = Player::new(&chart(
+        steady(),
+        &[(0, 2.0, None), (1, 2.0, None), (2, 2.0, None), (0, 4.0, Some(6.0)), (1, 4.0, Some(6.0))],
+    ));
+
+    player.input(press(1.0 - 0.023, 0));
+    player.input(press(1.0 + 0.031, 1));
+    player.input(press(2.0, 0));
+    player.input(press(2.0, 1));
+    player.input(release(3.0 - 0.050, 0));
+    player.advance(4.0);
+
+    let milliseconds: Vec<Option<f64>> = player
+        .drain_events()
+        .filter_map(|event| match event {
+            Event::Judged { offset, .. } => Some(offset.map(|offset| (offset * 1000.0).round())),
+            Event::Sound { .. } | Event::SoundCut { .. } => None,
+        })
+        .collect();
+    assert_eq!(milliseconds, [Some(-23.0), Some(31.0), None, Some(0.0), Some(0.0), Some(-50.0), None]);
 }
 
 #[test]
