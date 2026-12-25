@@ -168,6 +168,51 @@ fn steadily_late_presses_on_fast_notes_hit_their_own_notes() {
 }
 
 #[test]
+fn an_extra_press_between_fast_notes_does_not_shift_the_presses_after_it() {
+    let mut player = Player::new(&fast_notes());
+
+    let mut presses: Vec<_> = (0..10).map(|index| 1.0 + 0.1 * f64::from(index)).collect();
+    presses.insert(4, 1.303);
+    for time in presses {
+        player.input(press(time, 0));
+    }
+
+    let sounds: Vec<_> = player
+        .drain_events()
+        .filter_map(|event| match event {
+            Event::Sound { note } => Some(note),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sounds, [0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(player.tally().count(Judgment::Perfect), 10);
+}
+
+#[test]
+fn an_extra_press_after_a_hold_takes_no_note() {
+    let mut player = Player::new(&chart(steady(), &[(0, 2.0, Some(4.0)), (0, 4.2, None)]));
+
+    player.input(press(1.0, 0));
+    player.input(release(1.99, 0));
+    player.input(press(2.005, 0));
+    player.input(press(2.1, 0));
+
+    assert_eq!(player.tally().count(Judgment::Perfect), 3);
+}
+
+#[test]
+fn steadily_early_presses_on_fast_notes_hit_their_own_notes() {
+    let mut player = Player::new(&fast_notes());
+
+    for index in 0..10 {
+        player.input(press(0.94 + 0.1 * f64::from(index), 0));
+    }
+
+    let expected: Vec<_> = (0..10).map(|note| (note, Judgment::Good)).collect();
+    assert_eq!(judgments(&mut player), expected);
+}
+
+#[test]
 fn hold_kept_to_its_end_is_judged_at_head_and_end() {
     let mut player = Player::new(&chart(steady(), &[(0, 2.0, Some(4.0))]));
 

@@ -188,6 +188,9 @@ impl Player {
             (InputKind::Press, NoteState::Pending) => {
                 // A press too early to be judged still sounds the upcoming note, so the lane is never silent.
                 self.events.push(Event::Sound { note });
+                if self.is_extra(lane, input.time) {
+                    return;
+                }
                 let offset = input.time - start;
                 let Some(judgment) = Judgment::of(offset) else {
                     return;
@@ -247,6 +250,20 @@ impl Player {
         {
             self.miss(lane, note);
         }
+    }
+
+    /// Whether a press at `time` is too early for a good hit of the pending note while it would be one of the note before, or of the end of that
+    /// hold, had that not been hit already. Otherwise the presses after an extra one would each be judged against the note after their own, until
+    /// a gap in the lane.
+    fn is_extra(&self, lane: usize, time: f64) -> bool {
+        let good = Judgment::Good.window();
+        let Lane { notes, front } = &self.lanes[lane];
+        let Some(&[previous, note]) = front.checked_sub(1).and_then(|previous| notes.get(previous..=*front)?.as_array()) else {
+            return false;
+        };
+        let NoteTime { start, end } = self.times[previous];
+
+        self.states[previous] == NoteState::Cleared && self.times[note].start - time > good && time - end.unwrap_or(start) <= good
     }
 
     /// Misses the pending note at the front of `lane`, for a hold its head and its end.
