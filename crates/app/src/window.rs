@@ -32,7 +32,10 @@ use winit::{
 
 #[cfg(target_os = "macos")]
 use crate::main_thread::MainThreadTasks;
-use crate::{Error, Game, Options, WINDOW_SIZE, key_bindings::Key};
+use crate::{
+    Error, Game, Options, WINDOW_SIZE,
+    key_bindings::{self, Key},
+};
 
 /// What other threads ask of the event loop.
 pub enum Wake {
@@ -133,14 +136,12 @@ impl ApplicationHandler<Wake> for EventHandler {
                     renderer.resolutions = None;
                     return;
                 }
-                let Some(lane) = self.keys.iter().position(|key| key.code == code) else {
-                    return;
-                };
                 let kind = match state {
                     ElementState::Pressed => InputKind::Press,
                     ElementState::Released => InputKind::Release,
                 };
-                self.session.lock().expect("a panic ends the game").input(lane as u8, kind, now);
+                let mut session = self.session.lock().expect("a panic ends the game");
+                key_bindings::handle_key(&mut session, self.keys, &code, kind, now);
             }
             // The window is not told about keys released while it has no focus.
             WindowEvent::Focused(false) => self.session.lock().expect("a panic ends the game").release_all(now),

@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use bevy::{prelude::*, sprite::Anchor};
 use ryg_chart::Beat;
 use ryg_player::{Judgment, NoteState};
+use ryg_session::Settings;
 
 use crate::{Screen, Snapshot, Song, WINDOW_SIZE};
 
@@ -21,6 +24,9 @@ const VISIBLE_BEATS: f64 = 4.0;
 /// Seconds a judgment stays on the screen.
 const JUDGMENT_DURATION: f64 = 0.5;
 
+/// How long a changed setting stays on the screen.
+const SETTING_DURATION: Duration = Duration::from_secs(1);
+
 // Drawing order.
 const LANE_LAYER: f32 = 0.0;
 const LIGHT_LAYER: f32 = 1.0;
@@ -33,22 +39,22 @@ const LANE_COLORS: [Color; 2] = [Color::srgb(0.09, 0.09, 0.13), Color::srgb(0.12
 const NOTE_COLORS: [Color; 2] = [Color::srgb(0.25, 0.75, 0.70), Color::srgb(0.95, 0.70, 0.30)];
 const FAILED_NOTE_COLOR: Color = Color::srgb(0.30, 0.30, 0.34);
 
-/// Turns distances in beats into distances on the screen.
-#[derive(Resource)]
-pub struct Scroll {
+/// Where the beats of the song are on the screen at the moment.
+struct Scroll {
+    now: Beat,
     height_per_beat: f64,
 }
 
 impl Scroll {
-    pub fn new(speed: f32) -> Self {
+    fn new(song: &Song, snapshot: &Snapshot) -> Self {
         Self {
-            height_per_beat: f64::from(speed) * f64::from(LANES_TOP - JUDGMENT_LINE) / VISIBLE_BEATS,
+            now: song.chart.timing.beat_at(snapshot.time),
+            height_per_beat: f64::from(snapshot.settings.speed) * f64::from(LANES_TOP - JUDGMENT_LINE) / VISIBLE_BEATS,
         }
     }
 
-    /// Height at which `beat` is while the song is at `now`.
-    fn height(&self, beat: Beat, now: Beat) -> f32 {
-        JUDGMENT_LINE + ((beat - now).0 * self.height_per_beat) as f32
+    fn height(&self, beat: Beat) -> f32 {
+        JUDGMENT_LINE + ((beat - self.now).0 * self.height_per_beat) as f32
     }
 }
 
@@ -71,6 +77,9 @@ pub struct ComboText;
 
 #[derive(Component)]
 pub struct JudgmentText;
+
+#[derive(Component)]
+pub struct SettingText;
 
 fn lane_width(song: &Song) -> f32 {
     ((WINDOW_SIZE.x - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
@@ -138,6 +147,13 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
     }
     commands.spawn((
         DespawnOnExit(Screen::Playing),
+        SettingText,
+        Text2d::default(),
+        TextFont::from_font_size(20.0),
+        Transform::from_xyz(0.0, header_y, TEXT_LAYER),
+    ));
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
         ComboText,
         Text2d::default(),
         TextFont::from_font_size(56.0),
@@ -152,11 +168,11 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
     ));
 }
 
-pub fn spawn_notes(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
-    let now = song.chart.timing.beat_at(snapshot.time);
+pub fn spawn_notes(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, mut spawned: Local<usize>) {
+    let scroll = Scroll::new(&song, &snapshot);
     let width = lane_width(&song) - 2.0 * LANE_GAP;
     while let Some(note) = song.chart.notes.get(*spawned)
-        && scroll.height(note.beat, now) < LANES_TOP
+        && scroll.height(note.beat) < LANES_TOP
     {
         let lane = usize::from(note.lane);
         commands.spawn((
@@ -170,10 +186,10 @@ pub fn spawn_notes(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapsh
     }
 }
 
-pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, scroll: Res<Scroll>, mut spawned: Local<usize>) {
-    let now = song.chart.timing.beat_at(snapshot.time);
+pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, mut spawned: Local<usize>) {
+    let scroll = Scroll::new(&song, &snapshot);
     while let Some(&beat) = song.chart.bar_lines.get(*spawned)
-        && scroll.height(beat, now) < LANES_TOP
+        && scroll.height(beat) < LANES_TOP
     {
         commands.spawn((
             DespawnOnExit(Screen::Playing),
@@ -189,15 +205,14 @@ pub fn place_notes(
     mut commands: Commands,
     song: Res<Song>,
     snapshot: Res<Snapshot>,
-    scroll: Res<Scroll>,
     mut notes: Query<(Entity, &FallingNote, &mut Transform, &mut Sprite)>,
 ) {
-    let now = song.chart.timing.beat_at(snapshot.time);
+    let scroll = Scroll::new(&song, &snapshot);
     for (entity, &FallingNote(index), mut transform, mut sprite) in &mut notes {
         let note = &song.chart.notes[index];
         let state = snapshot.note_states[index];
-        let mut bottom = scroll.height(note.beat, now);
-        let top = note.hold_end.map_or(bottom, |end| scroll.height(end, now)).max(bottom + NOTE_HEIGHT);
+        let mut bottom = scroll.height(note.beat);
+        let top = note.hold_end.map_or(bottom, |end| scroll.height(end)).max(bottom + NOTE_HEIGHT);
         if state == NoteState::Cleared || top < LANES_BOTTOM {
             commands.entity(entity).despawn();
             continue;
@@ -218,15 +233,18 @@ pub fn place_bar_lines(
     mut commands: Commands,
     song: Res<Song>,
     snapshot: Res<Snapshot>,
-    scroll: Res<Scroll>,
-    mut bar_lines: Query<(Entity, &BarLine, &mut Transform)>,
+    mut bar_lines: Query<(Entity, &BarLine, &mut Transform, &mut Visibility)>,
 ) {
-    let now = song.chart.timing.beat_at(snapshot.time);
-    for (entity, &BarLine(beat), mut transform) in &mut bar_lines {
-        transform.translation.y = scroll.height(beat, now);
-        if transform.translation.y < LANES_BOTTOM {
+    let scroll = Scroll::new(&song, &snapshot);
+    for (entity, &BarLine(beat), mut transform, mut visibility) in &mut bar_lines {
+        let height = scroll.height(beat);
+        if height < LANES_BOTTOM {
             commands.entity(entity).despawn();
+            continue;
         }
+        transform.translation.y = height;
+        // A higher speed moves some back up.
+        visibility.set_if_neq(if height < LANES_TOP { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -260,6 +278,28 @@ pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut Te
     };
     text.set_if_neq(judgment_name(judgment));
     color.set_if_neq(TextColor(judgment_color(judgment)));
+}
+
+/// Shows a setting for a while after it has changed.
+pub fn show_settings(
+    snapshot: Res<Snapshot>,
+    time: Res<Time>,
+    text: Single<&mut Text2d, With<SettingText>>,
+    mut last: Local<Option<Settings>>,
+    mut shown_until: Local<Duration>,
+) {
+    let settings = snapshot.settings;
+    let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
+    let Some(last) = last.replace(settings) else {
+        return;
+    };
+    if settings.speed != last.speed {
+        text.set_if_neq(format!("SPEED {:.2}", settings.speed));
+        *shown_until = time.elapsed() + SETTING_DURATION;
+    }
+    if time.elapsed() >= *shown_until {
+        text.set_if_neq(String::new());
+    }
 }
 
 pub fn judgment_name(judgment: Judgment) -> String {

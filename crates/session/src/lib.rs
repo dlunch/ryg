@@ -3,12 +3,31 @@
 //! Inputs are judged and heard when they are given, at the time they are stamped with. Whoever draws the game asks for a
 //! `Frame` whenever it needs one; when and how often it does has no influence on the judgments.
 
-use std::{iter::Peekable, sync::Arc, vec};
+use std::{iter::Peekable, ops::RangeInclusive, sync::Arc, vec};
 
 use ryg_audio::Audio;
 use ryg_chart::{BgmAction, BgmEvent, Chart};
 use ryg_player::{Event, InputKind, Judgment, LaneInput, NoteState, Player, Tally};
 use web_time::Instant;
+
+/// Scroll speeds to choose from.
+pub const SPEEDS: RangeInclusive<f32> = 0.25..=10.0;
+const SPEED_STEP: f32 = 0.25;
+
+/// What the user can change during a song and wants to keep for the next one.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Settings {
+    /// Scroll speed multiplier.
+    pub speed: f32,
+    /// Master volume, 0.0 to 1.0.
+    pub volume: f32,
+}
+
+#[derive(Clone, Copy)]
+pub enum Step {
+    Up,
+    Down,
+}
 
 pub struct Session {
     chart: Arc<Chart>,
@@ -18,6 +37,7 @@ pub struct Session {
     autoplay: Option<Peekable<vec::IntoIter<LaneInput>>>,
     lanes: Vec<Lane>,
     judged: Option<(Judgment, f64)>,
+    settings: Settings,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -38,22 +58,23 @@ pub struct Frame {
     /// The latest judgment and the time it was made at.
     pub judged: Option<(Judgment, f64)>,
     pub tally: Tally,
+    pub settings: Settings,
     /// Whether every note has been judged and every sound has ended.
     pub is_finished: bool,
 }
 
 impl Session {
-    /// Prepares the sound of `chart`, silent until `start`. `soundfont` is the contents of an .sf2 file, `volume` the master
-    /// volume from 0.0 to 1.0.
-    pub fn new(chart: Chart, soundfont: Option<&[u8]>, volume: f32, autoplay: bool) -> Result<Self, ryg_audio::Error> {
+    /// Prepares the sound of `chart`, silent until `start`. `soundfont` is the contents of an .sf2 file.
+    pub fn new(chart: Chart, soundfont: Option<&[u8]>, settings: Settings, autoplay: bool) -> Result<Self, ryg_audio::Error> {
         let chart = if autoplay { with_automatic_sounds(chart) } else { chart };
 
         Ok(Self {
             player: Player::new(&chart),
-            audio: Audio::new(&chart, soundfont, volume)?,
+            audio: Audio::new(&chart, soundfont, settings.volume)?,
             autoplay: autoplay.then(|| ryg_player::autoplay(&chart).into_iter().peekable()),
             lanes: vec![Lane::default(); chart.lane_count.into()],
             judged: None,
+            settings,
             chart: Arc::new(chart),
         })
     }
@@ -91,6 +112,10 @@ impl Session {
         }
     }
 
+    pub fn change_speed(&mut self, direction: Step) {
+        self.settings.speed = step(self.settings.speed, direction, SPEED_STEP, SPEEDS);
+    }
+
     pub fn frame(&mut self, at: Instant) -> Frame {
         let time = self.audio.time_at(at);
         while let Some(input) = self.autoplay.as_mut().and_then(|inputs| inputs.next_if(|input| input.time <= time)) {
@@ -109,6 +134,7 @@ impl Session {
             note_states: self.player.note_states().to_vec(),
             judged: self.judged,
             tally: self.player.tally().clone(),
+            settings: self.settings,
             is_finished: self.player.is_finished() && self.audio.is_finished(),
         }
     }
@@ -131,6 +157,16 @@ impl Session {
             }
         }
     }
+}
+
+/// The multiple of `size` that is about one step away from `value`, within `range`.
+fn step(value: f32, direction: Step, size: f32, range: RangeInclusive<f32>) -> f32 {
+    let target = match direction {
+        Step::Up => value + size,
+        Step::Down => value - size,
+    };
+
+    ((target / size).round() * size).clamp(*range.start(), *range.end())
 }
 
 /// Moves the sounds of the notes to the bgm. Nobody's key press has to be heard at once when the game plays by itself, so the

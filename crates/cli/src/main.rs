@@ -36,8 +36,8 @@ fn main() -> anyhow::Result<impl Termination> {
     if !(0.0..=1.0).contains(&args.volume) {
         bail!("--volume must be between 0 and 1");
     }
-    if !args.speed.is_finite() || args.speed <= 0.0 {
-        bail!("--speed must be a positive number");
+    if !ryg_app::SPEEDS.contains(&args.speed) {
+        bail!("--speed must be between {} and {}", ryg_app::SPEEDS.start(), ryg_app::SPEEDS.end());
     }
 
     let data = fs::read(&args.file).with_context(|| format!("cannot read {}", args.file.display()))?;
@@ -60,8 +60,10 @@ fn main() -> anyhow::Result<impl Termination> {
         .transpose()?;
     let options = ryg_app::Options {
         autoplay: args.autoplay,
-        speed: args.speed,
-        volume: args.volume,
+        settings: ryg_app::Settings {
+            speed: args.speed,
+            volume: args.volume,
+        },
         soundfont,
     };
 

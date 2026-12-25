@@ -14,7 +14,7 @@ use web_sys::{Event, HtmlCanvasElement, KeyboardEvent};
 use web_time::Instant;
 use winit::platform::web::WindowExtWebSys;
 
-use crate::key_bindings::Key;
+use crate::key_bindings::{self, Key};
 
 /// Listens to the canvas of the window as soon as there is one.
 pub fn listen_to_window(session: Arc<Mutex<Session>>, keys: &'static [Key]) -> impl Fn(On<Add<RawHandleWrapper>>) {
@@ -43,9 +43,7 @@ fn listen(canvas: &HtmlCanvasElement, session: &Arc<Mutex<Session>>, keys: &'sta
         if event.repeat() {
             return;
         }
-        if let Some(lane) = keys.iter().position(|key| key.code == event.code()) {
-            session.input(lane as u8, kind, at);
-        }
+        key_bindings::handle_key(&mut session, keys, &event.code(), kind, at);
     })
     .into_js_value();
 

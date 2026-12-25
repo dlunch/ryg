@@ -28,7 +28,7 @@ This lists the charts in the file and plays the first one.
 | --- | --- |
 | `--chart <index>` | Play another chart of the list |
 | `--autoplay` | Let the game play by itself |
-| `--speed <multiplier>` | Scroll speed, 1 by default |
+| `--speed <multiplier>` | Scroll speed from 0.25 to 10, 1 by default |
 | `--volume <0 to 1>` | Master volume, 1 by default |
 | `--soundfont <file>` | SoundFont for `.vos` |
 
@@ -60,3 +60,7 @@ links out of a picked folder.
 | 16 | `A` `Z` `S` `X` `D` `C` `F` `V` `M` `K` `,` `L` `.` `;` `/` `'` |
 
 These are positions on a US keyboard, whatever layout is in use. `Esc` ends the song.
+
+| During a song | |
+| --- | --- |
+| `Up` `Down` | Faster or slower scrolling, by 0.25 from 0.25 to 10 |

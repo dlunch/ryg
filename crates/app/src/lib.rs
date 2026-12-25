@@ -15,20 +15,18 @@ use std::sync::{Arc, Mutex};
 use bevy::{app::PluginGroupBuilder, camera::ScalingMode, log::LogPlugin, prelude::*};
 use ryg_chart::Chart;
 use ryg_session::{Frame, Session};
+pub use ryg_session::{SPEEDS, Settings};
 use web_time::Instant;
 
+use crate::key_bindings::Key;
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::window::run;
-use crate::{key_bindings::Key, playfield::Scroll};
 
 const WINDOW_SIZE: Vec2 = Vec2::new(600.0, 720.0);
 
 pub struct Options {
     pub autoplay: bool,
-    /// Scroll speed multiplier.
-    pub speed: f32,
-    /// Master volume, 0.0 to 1.0.
-    pub volume: f32,
+    pub settings: Settings,
     /// SoundFont (.sf2) file contents, needed by charts with MIDI notes.
     pub soundfont: Option<Vec<u8>>,
 }
@@ -70,7 +68,7 @@ struct Song {
 
 /// The song as of the current frame. The session itself is out of reach for everything that draws.
 #[derive(Resource, Deref)]
-struct Snapshot(Frame);
+pub struct Snapshot(Frame);
 
 /// Sends the log of this process to the terminal or the browser console. To be called once, however many games are played.
 pub fn init_logging() {
@@ -82,13 +80,12 @@ struct Game {
     /// For the keyboard. What draws the game only sees the `Snapshot`.
     session: Arc<Mutex<Session>>,
     song: Song,
-    scroll: Scroll,
 }
 
 impl Game {
     fn new(chart: Chart, options: Options) -> Result<Self, Error> {
         let keys = key_bindings::for_lane_count(chart.lane_count).ok_or(Error::UnsupportedLaneCount(chart.lane_count))?;
-        let session = Session::new(chart, options.soundfont.as_deref(), options.volume, options.autoplay)?;
+        let session = Session::new(chart, options.soundfont.as_deref(), options.settings, options.autoplay)?;
 
         Ok(Self {
             song: Song {
@@ -96,7 +93,6 @@ impl Game {
                 keys,
                 is_autoplay: options.autoplay,
             },
-            scroll: Scroll::new(options.speed),
             session: Arc::new(Mutex::new(session)),
         })
     }
@@ -109,7 +105,6 @@ impl Game {
         app.add_plugins(plugins.disable::<LogPlugin>())
             .insert_resource(self.song)
             .insert_resource(snapshot)
-            .insert_resource(self.scroll)
             .insert_resource(ClearColor(Color::srgb(0.03, 0.03, 0.05)))
             .init_state::<Screen>()
             .add_systems(Startup, (spawn_camera, start(self.session.clone())))
@@ -127,6 +122,7 @@ impl Game {
                     playfield::show_score,
                     playfield::show_combo,
                     playfield::show_judgment,
+                    playfield::show_settings,
                     finish,
                 )
                     .chain()

@@ -1,26 +1,46 @@
-/// A physical key.
+use ryg_player::InputKind;
+use ryg_session::{Session, Step};
+use web_time::Instant;
+
+/// What an event calls a physical key.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Code = winit::keyboard::KeyCode;
+#[cfg(target_arch = "wasm32")]
+pub type Code = str;
+
+/// The key of a lane.
 pub struct Key {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub code: winit::keyboard::KeyCode,
-    /// The `code` of its events.
-    #[cfg(target_arch = "wasm32")]
-    pub code: &'static str,
+    code: &'static Code,
     /// Its name on a US keyboard.
     pub label: &'static str,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! code {
+    ($code:ident) => {
+        &winit::keyboard::KeyCode::$code
+    };
+}
+
+/// winit has its names from the standard that defines the codes of browsers.
+#[cfg(target_arch = "wasm32")]
+macro_rules! code {
+    ($code:ident) => {
+        stringify!($code)
+    };
 }
 
 macro_rules! key {
     ($code:ident, $label:literal) => {
         Key {
-            #[cfg(not(target_arch = "wasm32"))]
-            code: winit::keyboard::KeyCode::$code,
-            // winit has the names from the standard that defines the codes of browsers.
-            #[cfg(target_arch = "wasm32")]
-            code: stringify!($code),
+            code: code!($code),
             label: $label,
         }
     };
 }
+
+const FASTER: &Code = code!(ArrowUp);
+const SLOWER: &Code = code!(ArrowDown);
 
 const A: Key = key!(KeyA, "A");
 const S: Key = key!(KeyS, "S");
@@ -59,4 +79,20 @@ pub fn for_lane_count(lane_count: u8) -> Option<&'static [Key]> {
         16 => &[A, Z, S, X, D, C, F, V, M, K, COMMA, L, PERIOD, SEMICOLON, SLASH, QUOTE],
         _ => return None,
     })
+}
+
+/// Passes a key that went down or up at `at` on to the session.
+pub fn handle_key(session: &mut Session, lane_keys: &[Key], code: &Code, kind: InputKind, at: Instant) {
+    if let Some(lane) = lane_keys.iter().position(|key| key.code == code) {
+        session.input(lane as u8, kind, at);
+        return;
+    }
+    if kind == InputKind::Release {
+        return;
+    }
+    match code {
+        FASTER => session.change_speed(Step::Up),
+        SLOWER => session.change_speed(Step::Down),
+        _ => {}
+    }
 }

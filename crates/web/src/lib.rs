@@ -9,7 +9,8 @@ use std::{
     rc::Rc,
 };
 
-use bevy::prelude::{App, AppExit, Last, MessageReader};
+use bevy::prelude::{App, AppExit, Last, MessageReader, Res};
+use ryg_app::Snapshot;
 use ryg_chart::Chart;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -122,15 +123,17 @@ async fn prepare(page: &Page) -> anyhow::Result<App> {
     };
     let options = ryg_app::Options {
         autoplay: element::<HtmlInputElement>("autoplay").checked(),
-        speed: element::<HtmlInputElement>("speed").value_as_number() as f32,
-        volume: element::<HtmlInputElement>("volume").value_as_number() as f32,
+        settings: ryg_app::Settings {
+            speed: element::<HtmlInputElement>("speed").value_as_number() as f32,
+            volume: element::<HtmlInputElement>("volume").value_as_number() as f32,
+        },
         soundfont,
     };
 
     Ok(ryg_app::app(chart, options)?)
 }
 
-fn return_to_setup(mut exits: MessageReader<AppExit>) {
+fn return_to_setup(mut exits: MessageReader<AppExit>, snapshot: Res<Snapshot>) {
     if exits.read().next().is_none() {
         return;
     }
@@ -138,6 +141,7 @@ fn return_to_setup(mut exits: MessageReader<AppExit>) {
     if let Ok(Some(canvas)) = document().query_selector("canvas") {
         canvas.remove();
     }
+    element::<HtmlInputElement>("speed").set_value_as_number(snapshot.settings.speed.into());
     element::<HtmlElement>("setup").set_hidden(false);
     enable_controls();
 }
