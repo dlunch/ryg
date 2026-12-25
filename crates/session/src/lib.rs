@@ -71,6 +71,7 @@ pub struct Session {
     /// Whether the key of each lane is down.
     keys: Vec<bool>,
     judged: Option<Judged>,
+    combo_broken: Option<f64>,
     settings: Settings,
     restarts: u32,
 }
@@ -104,6 +105,8 @@ pub struct Frame {
     pub note_states: Vec<NoteState>,
     /// The latest judgment of all lanes.
     pub judged: Option<Judged>,
+    /// When a note was last missed or hit badly, as `time`.
+    pub combo_broken: Option<f64>,
     pub tally: Tally,
     pub settings: Settings,
     /// How often the song has been started over.
@@ -127,6 +130,7 @@ impl Session {
             lanes: vec![Lane::default(); chart.lane_count.into()],
             keys: vec![false; chart.lane_count.into()],
             judged: None,
+            combo_broken: None,
             settings,
             restarts: 0,
             chart: Arc::new(chart),
@@ -152,6 +156,7 @@ impl Session {
         self.lanes.fill(Lane::default());
         self.keys.fill(false);
         self.judged = None;
+        self.combo_broken = None;
         self.lead_in = LeadIn::RESTART;
         self.audio.restart(&self.chart, self.lead_in.duration());
         self.restarts += 1;
@@ -206,6 +211,7 @@ impl Session {
             lanes,
             note_states: self.player.note_states().to_vec(),
             judged: self.judged,
+            combo_broken: self.combo_broken,
             tally: self.player.tally().clone(),
             settings: self.settings,
             restarts: self.restarts,
@@ -229,6 +235,9 @@ impl Session {
                     let judged = Some(Judged { judgment, offset, time });
                     self.lanes[usize::from(self.chart.notes[note].lane)].judged = judged;
                     self.judged = judged;
+                    if judgment.breaks_combo() {
+                        self.combo_broken = Some(time);
+                    }
                 }
                 Event::Sound { note } => self.audio.play(&self.chart.notes[note], &self.chart.timing),
                 Event::SoundCut { note } => self.audio.cut(&self.chart.notes[note]),

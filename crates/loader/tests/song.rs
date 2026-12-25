@@ -111,9 +111,10 @@ fn scans_paks_without_their_sounds() {
 
 #[test]
 fn asks_for_the_files_that_a_chart_names() {
-    let chart = b"#STAGEFILE Title.bmp\n#WAV01 hit.wav\n#WAV02 drums\\kick.wav\n#WAV03 HIT.wav\n#WAV04 missing.wav\n#00011:01020304\n";
-    let directory: [(&str, &[u8]); 5] = [
+    let chart = b"#STAGEFILE Title.bmp\n#WAV01 hit.wav\n#WAV02 drums\\kick.wav\n#WAV03 HIT.wav\n#WAV04 missing.wav\n#00011:01020304\n#BMP01 title.bmp\n#BMP02 back.bmp\n#00004:0102";
+    let directory: [(&str, &[u8]); 6] = [
         ("Song.bms", chart),
+        ("Back.jpg", b"other picture"),
         ("title.png", b"picture"),
         ("hit.wav", b"hit"),
         ("hit.ogg", b"not used, as the file with the right name exists"),
@@ -131,9 +132,10 @@ fn asks_for_the_files_that_a_chart_names() {
     };
     assert_eq!(*picture, *b"picture");
 
-    let sounds = song.chart_files(0, find(&directory)).unwrap();
-    assert_eq!(paths(&sounds), ["drums/kick.ogg".into(), "hit.wav".into()]);
-    song.add(sounds);
+    // Without the picture, which has been read.
+    let media = song.chart_files(0, find(&directory)).unwrap();
+    assert_eq!(paths(&media), ["back.jpg".into(), "drums/kick.ogg".into(), "hit.wav".into()]);
+    song.add(media);
     let chart = song.load(0).unwrap();
     let mut samples: Vec<_> = chart.samples.values().map(|sample| &**sample).collect();
     samples.sort();

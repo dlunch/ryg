@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::anyhow;
-use bevy::{prelude::*, sprite::Anchor, text::TextBounds};
+use bevy::{asset::RenderAssetUsages, prelude::*, sprite::Anchor, text::TextBounds};
 use ryg_chart::{Chart, ChartInfo};
 use ryg_loader::Cover;
 use ryg_session::Settings;
@@ -69,8 +69,8 @@ impl Loader {
         thread::spawn(move || {
             let show = |cover| {
                 let cover = match cover {
-                    Cover::Picture(data) => match animation::decode(&data, true) {
-                        Ok(image) => DecodedCover::Picture(image),
+                    Cover::Picture(data) => match animation::decode(&data) {
+                        Ok(image) => DecodedCover::Picture(Image::from_dynamic(image, true, RenderAssetUsages::RENDER_WORLD)),
                         Err(error) => {
                             warn!("the picture of the song is left out: {error}");
                             return;

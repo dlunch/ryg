@@ -1,17 +1,29 @@
 //! Format-independent model of an animation made of pictures. What it shows is a function of the time alone.
 
+mod images;
+
 use std::{array, sync::Arc};
 
-use glam::{Vec2, Vec4};
+use glam::{UVec2, Vec2, Vec4};
+
+pub use self::images::{Images, MAX_IMAGE_SIZE};
 
 pub struct Animation {
     /// Size of what is seen. Positions count from its top left corner, down and to the right.
     pub stage: Vec2,
     /// The cues of each channel, sorted by time. A channel is drawn over those before it.
     pub channels: Vec<Vec<Cue>>,
+    /// A channel that is shown in place of the others for a while, when something happens that the animation does not know of.
+    pub cutaway: Vec<Cue>,
     pub clips: Vec<Clip>,
-    /// Contents of image files (bmp, jpg, png).
-    pub images: Vec<Arc<[u8]>>,
+    pub images: Vec<ImageFile>,
+}
+
+pub struct ImageFile {
+    /// Of a bmp, jpg or png file.
+    pub contents: Arc<[u8]>,
+    /// Whether pixels that are black, and nothing but black, are not seen.
+    pub is_black_transparent: bool,
 }
 
 /// Replaces what a channel shows.
@@ -191,24 +203,74 @@ pub struct Vertex {
 impl Animation {
     /// What is seen `time` seconds after the start, in the order in which it is drawn.
     pub fn quads_at(&self, time: f64) -> Vec<Quad> {
-        let mut quads = Vec::new();
-        for cues in &self.channels {
-            let Some(cue) = cues[..cues.partition_point(|cue| cue.time <= time)].last() else {
-                continue;
-            };
-            let Some(play) = cue.play else { continue };
-            let clip = &self.clips[play.clip.0];
-            let Some(frame) = clip.frame_at(time - cue.time, play.repeat) else {
-                continue;
-            };
-            quads.extend(clip.layers.iter().filter_map(|layer| layer.quad_at(frame, self.stage)));
-        }
+        self.channels.iter().flat_map(|cues| self.channel_at(cues, time)).collect()
+    }
 
-        quads
+    /// What is seen of the cutaway. The channels go on if that is nothing.
+    pub fn cutaway_at(&self, time: f64) -> Vec<Quad> {
+        self.channel_at(&self.cutaway, time)
+    }
+
+    fn channel_at(&self, cues: &[Cue], time: f64) -> Vec<Quad> {
+        let Some(cue) = cues[..cues.partition_point(|cue| cue.time <= time)].last() else {
+            return Vec::new();
+        };
+        let Some(play) = cue.play else { return Vec::new() };
+        let clip = &self.clips[play.clip.0];
+        let Some(frame) = clip.frame_at(time - cue.time, play.repeat) else {
+            return Vec::new();
+        };
+
+        clip.layers.iter().filter_map(|layer| layer.quad_at(frame, self.stage)).collect()
     }
 }
 
 impl Clip {
+    /// A single frame with an image, whose size is in pixels, in an area of the stage.
+    pub fn still(image: ImageId, size: UVec2, area: Area) -> Self {
+        let size = size.as_vec2();
+        let (margin, filter) = if area.size == size {
+            (Vec2::ZERO, Filter::Nearest)
+        } else {
+            (0.5 / size, Filter::Linear)
+        };
+        let picture = Picture {
+            image,
+            part: Area::WHOLE,
+            margin,
+            filter,
+        };
+        let look = Look {
+            pose: Pose {
+                center: area.origin + area.size / 2.0,
+                corners: Area::WHOLE.corners().map(|corner| (corner - 0.5) * area.size),
+                angle: Angle::default(),
+                window: Area::WHOLE,
+                color: Vec4::ONE,
+            },
+            change: Pose::default(),
+            sequence: Sequence {
+                first: 0.0,
+                step: 0.0,
+                cycle: Cycle::Hold,
+            },
+            blend: Blend::OVER,
+        };
+
+        Self {
+            frame_rate: 1,
+            frame_count: 1,
+            layers: vec![Layer {
+                content: Content::Pictures(vec![Some(picture)]),
+                keys: vec![Key {
+                    start: Frame(0),
+                    look: Some(look),
+                }],
+                end: None,
+            }],
+        }
+    }
+
     fn frame_at(&self, elapsed: f64, repeat: Repeat) -> Option<Frame> {
         let frame = (elapsed * f64::from(self.frame_rate)) as u64;
         let count = u64::from(self.frame_count);
@@ -329,5 +391,9 @@ impl Blend {
     pub const REPLACE: Self = Self {
         source: Factor::One,
         screen: Factor::Zero,
+    };
+    pub const OVER: Self = Self {
+        source: Factor::SourceAlpha,
+        screen: Factor::OneMinusSourceAlpha,
     };
 }

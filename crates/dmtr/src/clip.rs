@@ -1,12 +1,10 @@
 //! The `.vce` file: layers of pictures, each with the keys that move it. Everything after the header is masked.
 
-use std::{array, collections::BTreeMap, io::Cursor, iter, sync::Arc};
+use std::{array, iter};
 
-use glam::{UVec2, Vec2, Vec4};
-use image::{ImageError, ImageReader};
-use ryg_animation::{Angle, Area, Blend, Clip, Content, Cycle, Factor, Filter, Frame, ImageId, Key, Layer, Look, Picture, Pose, Sequence};
+use glam::{Vec2, Vec4};
+use ryg_animation::{Angle, Area, Blend, Clip, Content, Cycle, Factor, Filter, Frame, Images, Key, Layer, Look, Picture, Pose, Sequence};
 use ryg_vfs::{FilePath, Vfs};
-use tracing::warn;
 use zerocopy::{
     FromBytes, Immutable, KnownLayout, Unaligned,
     little_endian::{F32, I16, U16, U32},
@@ -77,41 +75,6 @@ struct RawKey {
 
 /// What a larger step stands for is not known. The game takes it as none.
 const MAX_STEP: f32 = 100_000.0;
-
-/// The images that the clips of an animation share.
-#[derive(Default)]
-pub struct Images {
-    pub contents: Vec<Arc<[u8]>>,
-    /// With their sizes, and `None` for those that cannot be used.
-    ids: BTreeMap<FilePath, Option<(ImageId, UVec2)>>,
-}
-
-impl Images {
-    /// Reads the image at `path` unless it is there already.
-    fn add(&mut self, files: &Vfs, path: FilePath) -> Option<(ImageId, UVec2)> {
-        if let Some(id) = self.ids.get(&path) {
-            return *id;
-        }
-
-        let image = files.read(&path).map_err(Error::from).and_then(|contents| {
-            let size = ImageReader::new(Cursor::new(&contents))
-                .with_guessed_format()
-                .map_err(ImageError::from)?
-                .into_dimensions()?;
-            Ok((contents, UVec2::from(size)))
-        });
-        let id = image
-            .inspect_err(|error| warn!("{path} is left out: {error}"))
-            .ok()
-            .map(|(contents, size)| {
-                self.contents.push(contents);
-                (ImageId(self.contents.len() - 1), size)
-            });
-        self.ids.insert(path, id);
-
-        id
-    }
-}
 
 /// Reads the clip at `path`, and its pictures into `images`. A picture that cannot be used is left out.
 pub fn load(files: &Vfs, path: &FilePath, images: &mut Images) -> Result<Clip, Error> {
@@ -191,8 +154,8 @@ impl RawPicture {
         let file_name = name(&self.file_name);
         let path = clip.sibling(&file_name);
         let path = if file_name.contains('.') { path } else { path.with_extension("bmp") };
-        let (image, size) = images.add(files, path)?;
-        let texture_size = size.map(u32::next_power_of_two).as_vec2();
+        let image = images.add(files, &path, false)?;
+        let texture_size = images.sizes[image.0].map(u32::next_power_of_two).as_vec2();
         let [left, top, right, bottom] = match self.part.map(I16::get) {
             WHOLE_PICTURE => [0.0, 0.0, texture_size.x, texture_size.y],
             part => part.map(f32::from),

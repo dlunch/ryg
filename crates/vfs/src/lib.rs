@@ -124,10 +124,12 @@ impl Vfs {
         file.read().map_err(|reason| Error::Unreadable { path: path.clone(), reason })
     }
 
-    /// Reads the first of `paths` that has a file.
-    pub fn read_any(&self, paths: &[FilePath]) -> Result<Arc<[u8]>, Error> {
-        let existing = paths.iter().find(|path| self.0.contains_key(path));
+    pub fn contains(&self, path: &FilePath) -> bool {
+        self.0.contains_key(path)
+    }
 
-        self.read(existing.unwrap_or(&paths[0]))
+    /// The first of `paths` that has a file, or just the first if none has.
+    pub fn existing<'a>(&self, paths: &'a [FilePath]) -> &'a FilePath {
+        paths.iter().find(|path| self.contains(path)).unwrap_or(&paths[0])
     }
 }

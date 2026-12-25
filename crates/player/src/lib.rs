@@ -38,7 +38,7 @@ impl Judgment {
         }
     }
 
-    const fn breaks_combo(self) -> bool {
+    pub const fn breaks_combo(self) -> bool {
         matches!(self, Judgment::Bad | Judgment::Miss)
     }
 

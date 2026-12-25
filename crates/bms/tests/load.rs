@@ -1,6 +1,8 @@
-use std::sync::Arc;
+use std::{io::Cursor, sync::Arc};
 
-use ryg_bms::{Error, load, sound_files, stage_file};
+use image::{ImageFormat, RgbImage};
+use ryg_animation::{Animation, Quad};
+use ryg_bms::{Error, load, media_files, stage_file};
 use ryg_chart::{Beat, BgmAction, Chart, SampleId, Sound};
 use ryg_vfs::{FilePath, Vfs};
 
@@ -189,14 +191,23 @@ fn separates_the_chart_from_the_song_in_titles() {
 
 #[test]
 fn names_the_files_it_refers_to() {
-    let files = directory(b"#STAGEFILE image\\title.bmp\n#WAV01 drum\\a.WAV\n#WAV02 b\n");
+    let files = directory(
+        b"\
+#STAGEFILE image\\title.bmp\n#WAV01 drum\\a.WAV\n#WAV02 b\n
+#BMP00 miss.jpg\n#BMP01 video.mpg\n#BMP02 not used.bmp\n#00004:01\n",
+    );
     let paths = |paths: Vec<FilePath>| paths.iter().map(FilePath::to_string).collect::<Vec<_>>().join(" ");
 
-    let mut sounds: Vec<_> = sound_files(&files, &CHART.into()).unwrap().into_iter().map(paths).collect();
-    sounds.sort();
+    let mut media: Vec<_> = media_files(&files, &CHART.into()).unwrap().into_iter().map(paths).collect();
+    media.sort();
     assert_eq!(
-        sounds,
-        ["b b.wav b.ogg b.mp3 b.flac", "drum/a.WAV drum/a.wav drum/a.ogg drum/a.mp3 drum/a.flac"]
+        media,
+        [
+            "b b.wav b.ogg b.mp3 b.flac",
+            "drum/a.WAV drum/a.wav drum/a.ogg drum/a.mp3 drum/a.flac",
+            "miss.jpg miss.bmp miss.png miss.jpg miss.jpeg",
+            "video.bmp video.png video.jpg video.jpeg",
+        ]
     );
     let picture = stage_file(&files, &CHART.into()).unwrap();
     assert_eq!(
@@ -204,6 +215,79 @@ fn names_the_files_it_refers_to() {
         Some("image/title.bmp image/title.bmp image/title.png image/title.jpg image/title.jpeg")
     );
     assert!(stage_file(&directory(b"#TITLE Song"), &CHART.into()).unwrap().is_none());
+}
+
+/// Loads a chart in which a beat takes half a second, next to pictures of 100 by 50, 256 by 256 and 640 by 480 pixels.
+fn load_animation(commands: &str) -> Option<Arc<Animation>> {
+    let mut files = directory(format!("#BPM 120\n#00011:01\n{commands}").as_bytes());
+    for (name, width, height) in [("small.png", 100, 50), ("canvas.bmp", 256, 256), ("large.bmp", 640, 480)] {
+        let mut file = Cursor::new(Vec::new());
+        RgbImage::new(width, height)
+            .write_to(&mut file, ImageFormat::from_path(name).unwrap())
+            .unwrap();
+        files.insert(name.into(), Arc::<[u8]>::from(file.into_inner()));
+    }
+
+    load(&files, &CHART.into()).unwrap().background
+}
+
+/// Top left and bottom right corner of each quad.
+fn areas(quads: &[Quad]) -> Vec<[[f32; 2]; 2]> {
+    let areas = quads
+        .iter()
+        .map(|quad| [quad.corners[0], quad.corners[2]].map(|corner| corner.position.to_array()));
+
+    areas.collect()
+}
+
+const WHOLE: [[f32; 2]; 2] = [[0.0; 2], [256.0; 2]];
+/// Centred at the top.
+const SMALL: [[f32; 2]; 2] = [[78.0, 0.0], [178.0, 50.0]];
+
+#[test]
+fn shows_pictures_on_two_layers() {
+    let animation = load_animation(
+        "\
+#BMP01 canvas.png\n#BMP02 small.avi\n#BMP03 missing.bmp\n
+#00004:00010203\n#00007:00000002\n#00107:01\n",
+    )
+    .unwrap();
+
+    assert_eq!(animation.stage.to_array(), [256.0; 2]);
+    let shown = [0.4, 0.6, 1.1, 1.6, 2.1].map(|time| areas(&animation.quads_at(time)));
+    assert_eq!(shown, [vec![], vec![WHOLE], vec![SMALL], vec![SMALL], vec![WHOLE]]);
+    // The same picture is there twice, as only the layer has transparent parts.
+    let is_black_transparent = |time| animation.images[animation.quads_at(time)[0].image.unwrap().0].is_black_transparent;
+    assert_eq!([0.6, 1.1, 1.6, 2.1].map(is_black_transparent), [false, false, true, true]);
+}
+
+#[test]
+fn fits_all_pictures_into_the_largest() {
+    let animation = load_animation("#BMP01 large.bmp\n#BMP02 small.png\n#00004:0102\n").unwrap();
+
+    assert_eq!(animation.stage.to_array(), [640.0, 480.0]);
+    assert_eq!(areas(&animation.quads_at(0.1)), [[[0.0; 2], [640.0, 480.0]]]);
+    // The canvas of the small one is as high as the stage.
+    assert_eq!(areas(&animation.quads_at(1.1)), [[[226.25, 0.0], [413.75, 93.75]]]);
+}
+
+#[test]
+fn has_pictures_for_misses() {
+    let pictures = "#BMP01 canvas.bmp\n#BMP02 small.png\n#00004:01\n#00006:00010002\n";
+    let animation = load_animation(pictures).unwrap();
+    let shown = [0.4, 0.6, 1.6].map(|time| areas(&animation.cutaway_at(time)));
+    assert_eq!(shown, [vec![], vec![WHOLE], vec![SMALL]]);
+
+    let with_default = load_animation(&format!("#BMP00 small.png\n{pictures}")).unwrap();
+    let shown = [-0.1, 0.4, 0.6].map(|time| areas(&with_default.cutaway_at(time)));
+    assert_eq!(shown, [vec![SMALL], vec![SMALL], vec![WHOLE]]);
+}
+
+#[test]
+fn has_no_animation_without_pictures() {
+    for commands in ["", "#BMP00 small.png\n", "#BMP00 small.png\n#BMP01 missing.mpg\n#00004:01\n"] {
+        assert!(load_animation(commands).is_none(), "{commands}");
+    }
 }
 
 #[test]

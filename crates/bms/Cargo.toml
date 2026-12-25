@@ -6,7 +6,12 @@ license.workspace = true
 
 [dependencies]
 encoding_rs = { workspace = true }
+glam = { workspace = true }
 thiserror = { workspace = true }
 
+ryg-animation = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-vfs = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true }

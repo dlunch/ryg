@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use glam::Vec2;
-use ryg_animation::{Animation, ClipId, Cue, Play, Repeat};
+use ryg_animation::{Animation, ClipId, Cue, Images, Play, Repeat};
 use ryg_vfs::{FilePath, Vfs};
 use tracing::warn;
 use zerocopy::{
@@ -11,11 +11,7 @@ use zerocopy::{
     little_endian::{I32, U32},
 };
 
-use crate::{
-    Error,
-    clip::{self, Images},
-    name, take,
-};
+use crate::{Error, clip, name, take};
 
 const STAGE: Vec2 = Vec2::new(800.0, 600.0);
 const CHANNEL_COUNT: usize = 10;
@@ -106,6 +102,7 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Option<Animation>, Error> {
         stage: STAGE,
         channels,
         clips,
-        images: images.contents,
+        cutaway: Vec::new(),
+        images: images.files,
     }))
 }

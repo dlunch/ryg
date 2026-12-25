@@ -44,6 +44,7 @@ fn animation(channels: Vec<Vec<Cue>>, clips: Vec<Clip>) -> Animation {
     Animation {
         stage: Vec2::new(800.0, 600.0),
         channels,
+        cutaway: Vec::new(),
         clips,
         images: Vec::new(),
     }

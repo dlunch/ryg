@@ -109,8 +109,7 @@ impl Song {
         let files = &self.files;
         let infos = self.charts.iter().map(|chart| {
             Ok(match chart {
-                // A chart is the same without its sounds, apart from being silent.
-                ChartId::Bms(path) => ryg_bms::load(files, path)?.info(),
+                ChartId::Bms(path) => ryg_bms::scan(files, path)?,
                 ChartId::Dmtr(path) => ryg_dmtr::scan(files, path)?,
                 ChartId::O2jam(path, difficulty) => ryg_o2jam::scan(files, path, *difficulty)?,
                 ChartId::Vos(path) => ryg_vos::load(files, path)?.info(),
@@ -127,18 +126,18 @@ impl Song {
             ChartId::Dmtr(_) | ChartId::O2jam(..) | ChartId::Vos(_) => Vec::new(),
         };
 
-        Ok(find_files(needed, find))
+        Ok(self.find_files(needed, find))
     }
 
     /// The files that `load` needs in addition. `find` is that of `song_files`.
     pub fn chart_files<T>(&self, index: usize, find: impl Fn(&FilePath) -> Option<T>) -> Result<Vec<(FilePath, T)>, Error> {
         let needed = match self.chart(index)? {
-            ChartId::Bms(path) => ryg_bms::sound_files(&self.files, path)?,
+            ChartId::Bms(path) => ryg_bms::media_files(&self.files, path)?,
             ChartId::O2jam(path, _) => vec![vec![ryg_o2jam::sound_file(&self.files, path)?]],
             ChartId::Dmtr(_) | ChartId::Vos(_) => Vec::new(),
         };
 
-        Ok(find_files(needed, find))
+        Ok(self.find_files(needed, find))
     }
 
     /// Adds the contents of files that were asked for.
@@ -154,7 +153,7 @@ impl Song {
 
         Ok(match self.chart(index)? {
             ChartId::Bms(path) => match ryg_bms::stage_file(files, path)? {
-                Some(paths) => Some(Cover::Picture(files.read_any(&paths)?)),
+                Some(paths) => Some(Cover::Picture(files.read(files.existing(&paths))?)),
                 None => None,
             },
             ChartId::Dmtr(path) => ryg_dmtr::loading_scene(files, path)?.map(Cover::Scene),
@@ -174,17 +173,18 @@ impl Song {
         })
     }
 
+    /// Finds each of the files that are `needed`, which is the first of its paths to exist. Those that do not exist or are there already are left out.
+    fn find_files<T>(&self, needed: Vec<Vec<FilePath>>, find: impl Fn(&FilePath) -> Option<T>) -> Vec<(FilePath, T)> {
+        let found = needed
+            .into_iter()
+            .filter_map(|paths| paths.into_iter().find_map(|path| find(&path).map(|file| (path, file))));
+        // Several may be the same file.
+        let found: BTreeMap<_, _> = found.filter(|(path, _)| !self.files.contains(path)).collect();
+
+        found.into_iter().collect()
+    }
+
     fn chart(&self, index: usize) -> Result<&ChartId, Error> {
         self.charts.get(index).ok_or(Error::MissingChart)
     }
-}
-
-/// Finds each of the files that are `needed`, which is the first of its paths to exist. Those that do not exist are left out.
-fn find_files<T>(needed: Vec<Vec<FilePath>>, find: impl Fn(&FilePath) -> Option<T>) -> Vec<(FilePath, T)> {
-    let found = needed
-        .into_iter()
-        .filter_map(|paths| paths.into_iter().find_map(|path| find(&path).map(|file| (path, file))));
-
-    // Several may be the same file.
-    found.collect::<BTreeMap<_, _>>().into_iter().collect()
 }

@@ -6,7 +6,6 @@ mod pattern;
 mod timeline;
 
 use encoding_rs::EUC_KR;
-use image::ImageError;
 use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
 pub use self::chart::{is_pattern_file, load, loading_scene, pattern_files, scan};
@@ -35,8 +34,6 @@ pub enum Error {
     UnknownCycle(u32),
     #[error("unknown blend factor {0}")]
     UnknownBlendFactor(u32),
-    #[error(transparent)]
-    Image(#[from] ImageError),
     #[error(transparent)]
     File(#[from] ryg_vfs::Error),
 }

@@ -25,11 +25,8 @@ use bevy::{
     shader::ShaderRef,
     sprite_render::{Material2d, Material2dPlugin},
 };
-use image::{ImageReader, ImageResult, Limits};
-use ryg_animation::{Animation, Blend, Factor, Filter, Quad};
-
-/// In pixels. Textures may be this large wherever wgpu runs on a desktop, and in every browser with WebGL 2.
-const MAX_PICTURE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 2048 } else { 8192 };
+use image::{DynamicImage, ImageReader, ImageResult, Limits};
+use ryg_animation::{Animation, Blend, Factor, Filter, ImageFile, MAX_IMAGE_SIZE, Quad};
 
 /// Colors as in image files.
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -41,14 +38,14 @@ const VERTEX_FORMATS: [VertexFormat; 3] = [VertexFormat::Float32x2, VertexFormat
 const TRIANGLES: [usize; 6] = [0, 1, 2, 0, 2, 3];
 
 /// Decodes a bmp, jpg or png file. Detects the format from the contents, as the names of files are not reliable.
-pub fn decode(data: &[u8], is_srgb: bool) -> ImageResult<Image> {
+pub fn decode(data: &[u8]) -> ImageResult<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_PICTURE_SIZE);
-    limits.max_image_height = Some(MAX_PICTURE_SIZE);
+    limits.max_image_width = Some(MAX_IMAGE_SIZE);
+    limits.max_image_height = Some(MAX_IMAGE_SIZE);
     reader.limits(limits);
 
-    Ok(Image::from_dynamic(reader.decode()?, is_srgb, RenderAssetUsages::RENDER_WORLD))
+    reader.decode()
 }
 
 /// An animation whose pictures are ready to be drawn.
@@ -61,10 +58,15 @@ pub struct DecodedAnimation {
 impl DecodedAnimation {
     /// Takes long.
     pub fn new(animation: Arc<Animation>) -> Self {
-        let decode = |data: &Arc<[u8]>| {
-            decode(data, false)
-                .inspect_err(|error| warn!("a picture of an animation is left out: {error}"))
-                .ok()
+        let decode = |file: &ImageFile| {
+            let image = decode(&file.contents).inspect_err(|error| warn!("a picture of an animation is left out: {error}"));
+            let mut image = image.ok()?.into_rgba8();
+            if file.is_black_transparent {
+                for pixel in image.pixels_mut().filter(|pixel| pixel.0[..3] == [0; 3]) {
+                    pixel.0[3] = 0;
+                }
+            }
+            Some(Image::from_dynamic(image.into(), false, RenderAssetUsages::RENDER_WORLD))
         };
         let images = animation.images.iter().map(decode).collect();
 
@@ -104,6 +106,7 @@ impl DrawableAnimation {
         (
             Playback {
                 time,
+                is_cut_away: false,
                 animation: self.clone(),
                 target: target.clone(),
             },
@@ -118,6 +121,7 @@ impl DrawableAnimation {
 pub struct Playback {
     /// In seconds.
     pub time: f64,
+    pub is_cut_away: bool,
     animation: DrawableAnimation,
     target: Handle<Image>,
 }
@@ -255,7 +259,15 @@ fn extract(playback: Extract<Option<Single<&Playback>>>, mut drawing: ResMut<Dra
     let Some(playback) = &*playback else { return };
 
     let DrawableAnimation { animation, images } = &playback.animation;
-    for quad in animation.quads_at(playback.time) {
+    let mut quads = if playback.is_cut_away {
+        animation.cutaway_at(playback.time)
+    } else {
+        Vec::new()
+    };
+    if quads.is_empty() {
+        quads = animation.quads_at(playback.time);
+    }
+    for quad in quads {
         let image = match quad.image {
             // White.
             None => AssetId::default(),

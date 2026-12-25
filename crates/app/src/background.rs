@@ -8,6 +8,9 @@ use crate::{
     playfield,
 };
 
+/// Seconds in which the background shows that a note was missed.
+const CUTAWAY_DURATION: f64 = 0.5;
+
 pub fn spawn(
     mut commands: Commands,
     song: Res<Song>,
@@ -30,5 +33,6 @@ pub fn spawn(
 pub fn play(snapshot: Res<Snapshot>, playback: Option<Single<&mut Playback>>) {
     if let Some(mut playback) = playback {
         playback.time = snapshot.time;
+        playback.is_cut_away = snapshot.combo_broken.is_some_and(|time| snapshot.time < time + CUTAWAY_DURATION);
     }
 }

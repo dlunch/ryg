@@ -116,7 +116,14 @@ fn center_x(song: &Song) -> f32 {
 }
 
 pub fn lane_width(song: &Song) -> f32 {
-    ((WINDOW_SIZE.x - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
+    // Leaves a background a square as high as the window.
+    let width = if song.background.is_some() {
+        WINDOW_SIZE.x - WINDOW_SIZE.y
+    } else {
+        WINDOW_SIZE.x
+    };
+
+    ((width - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
 }
 
 /// Centre of a lane.

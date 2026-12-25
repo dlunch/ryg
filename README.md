@@ -6,7 +6,7 @@ A falling-note rhythm game for the keyboard. It plays existing charts, as a desk
 
 | Format | Chart file | Files needed next to it |
 | --- | --- | --- |
-| BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`), and its picture (`.bmp`, `.png`, `.jpg`) |
+| BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`), and its pictures (`.bmp`, `.png`, `.jpg`) |
 | O2Jam | `.ojn` | The `.ojm` of the song |
 | VOS | `.vos` | None |
 | DJMax Trilogy | `.pak` | The patches of the song (`<song>_0001.pak`, ...) |
@@ -74,7 +74,8 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` leaves th
 | `Esc` | Quit the desktop program |
 
 While a song is loaded, its picture is shown if it has one, and `Esc` leaves it. The loading scene of a DJMax Trilogy song is shown in the desktop
-program only. The background animation of such a song runs beside the lanes, unless it is a video.
+program only. The background animation of a BMS or DJMax Trilogy song runs beside the lanes, unless it is a video. If a BMS chart has a
+picture for it, that takes its place for a moment when a note is missed or hit badly.
 
 | During a song | |
 | --- | --- |

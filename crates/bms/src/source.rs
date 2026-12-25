@@ -15,16 +15,24 @@ pub mod channel {
     pub const BGM: Channel = *b"01";
     pub const MEASURE_LENGTH: Channel = *b"02";
     pub const BPM: Channel = *b"03";
+    /// Pictures.
+    pub const BASE: Channel = *b"04";
+    /// Pictures that are shown after a miss.
+    pub const MISS: Channel = *b"06";
+    /// Pictures over those of `BASE`. What is black in them is transparent.
+    pub const LAYER: Channel = *b"07";
     pub const EXTENDED_BPM: Channel = *b"08";
     pub const STOP: Channel = *b"09";
 }
 
-/// Two-character index of a `#WAVxx`, `#BPMxx` or `#STOPxx` definition.
+/// Two-character index of a `#WAVxx`, `#BMPxx`, `#BPMxx` or `#STOPxx` definition.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObjectId([u8; 2]);
 
 impl ObjectId {
     const REST: ObjectId = ObjectId(*b"00");
+    /// The picture that is shown after a miss until there is an object on the channel for it.
+    pub const DEFAULT_MISS: ObjectId = ObjectId(*b"00");
 
     fn parse(digits: [u8; 2], case_sensitive: bool) -> Option<Self> {
         if !digits.iter().all(u8::is_ascii_alphanumeric) {
@@ -75,6 +83,7 @@ pub struct Source<'a> {
     /// `#LNTYPE`
     pub long_note_type: &'a str,
     pub wavs: HashMap<ObjectId, &'a str>,
+    pub bmps: HashMap<ObjectId, &'a str>,
     pub bpms: HashMap<ObjectId, f64>,
     pub stops: HashMap<ObjectId, Beat>,
     /// Start of every measure, followed by the end of the last one.
@@ -157,6 +166,9 @@ impl<'a> Source<'a> {
         match kind.to_ascii_uppercase().as_slice() {
             b"WAV" if !value.is_empty() => {
                 self.wavs.insert(id, value);
+            }
+            b"BMP" if !value.is_empty() => {
+                self.bmps.insert(id, value);
             }
             b"BPM" | b"EXBPM" => {
                 // Negative tempos and stops are tricks relying on the bugs of particular players.

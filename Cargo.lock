@@ -4805,6 +4805,9 @@ name = "ryg-animation"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "image",
+ "ryg-vfs",
+ "tracing",
 ]
 
 [[package]]
@@ -4848,6 +4851,9 @@ name = "ryg-bms"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "glam",
+ "image",
+ "ryg-animation",
  "ryg-chart",
  "ryg-vfs",
  "thiserror 2.0.24",

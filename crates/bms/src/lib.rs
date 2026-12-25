@@ -1,5 +1,6 @@
 //! Be-Music Source charts: `.bms`, `.bme`, `.bml` and `.pms` files.
 
+mod background;
 mod control_flow;
 mod encoding;
 mod source;
@@ -10,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, SampleId, Sound, Timing, VoiceId};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, ChartInfo, Note, SampleId, Sound, Timing, VoiceId};
 use ryg_vfs::{FilePath, Vfs};
 
 use self::source::{Channel, Object, ObjectId, Source, channel};
@@ -63,43 +64,59 @@ struct KeyNote {
     id: ObjectId,
 }
 
-/// The files that `load` reads besides the chart at `path`. Of the paths of each, in order, the first one that exists is the file.
-pub fn sound_files(files: &Vfs, path: &FilePath) -> Result<Vec<Vec<FilePath>>, Error> {
+/// The sounds and pictures that `load` reads besides the chart at `path`. Of the paths of each, in order, the first one that exists is the file.
+pub fn media_files(files: &Vfs, path: &FilePath) -> Result<Vec<Vec<FilePath>>, Error> {
     let data = files.read(path)?;
     let text = encoding::decode(&data);
     let source = Source::parse(&control_flow::resolve(&text));
 
-    Ok(source.wavs.values().map(|name| alternatives(path, name, &AUDIO_EXTENSIONS)).collect())
+    let sounds = source.wavs.values().map(|name| alternatives(path, name, &AUDIO_EXTENSIONS));
+
+    Ok(sounds.chain(background::files(&source, path)).collect())
 }
 
-/// The image file to show while the chart at `path` is loaded, if it names one, as paths like those of `sound_files`.
+/// The image file to show while the chart at `path` is loaded, if it names one, as paths like those of `media_files`.
 pub fn stage_file(files: &Vfs, path: &FilePath) -> Result<Option<Vec<FilePath>>, Error> {
     let data = files.read(path)?;
     let text = encoding::decode(&data);
     let name = Source::parse(&control_flow::resolve(&text)).stage_file;
 
-    Ok((!name.is_empty()).then(|| alternatives(path, name, &IMAGE_EXTENSIONS)))
+    Ok((!name.is_empty()).then(|| picture_paths(path, name)))
 }
 
 /// Loads the chart at `path`.
 ///
-/// Sounds without a file are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
+/// Sounds and pictures without a file are left out. Each `#WAVxx` has its own `SampleId`, even when several name the same file.
 pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
     let data = files.read(path)?;
     let text = encoding::decode(&data);
     let source = Source::parse(&control_flow::resolve(&text));
+    let samples = source.wavs.iter().filter_map(|(id, name)| {
+        let content = files.read(files.existing(&alternatives(path, name, &AUDIO_EXTENSIONS))).ok()?;
+        Some((SampleId::from(*id), content))
+    });
+    let chart = convert(&source, samples.collect())?;
+
+    Ok(Chart {
+        background: background::load(files, path, &source, &chart.timing).map(Arc::new),
+        ..chart
+    })
+}
+
+/// Describes the chart that `load` returns, without the files it refers to.
+pub fn scan(files: &Vfs, path: &FilePath) -> Result<ChartInfo, Error> {
+    let data = files.read(path)?;
+    let text = encoding::decode(&data);
+
+    Ok(convert(&Source::parse(&control_flow::resolve(&text)), HashMap::new())?.info())
+}
+
+/// The chart without its background.
+fn convert(source: &Source, samples: HashMap<SampleId, Arc<[u8]>>) -> Result<Chart, Error> {
     if source.measures.is_empty() {
         return Err(Error::NoObjects);
     }
 
-    let samples: HashMap<SampleId, Arc<[u8]>> = source
-        .wavs
-        .iter()
-        .filter_map(|(id, name)| {
-            let content = files.read_any(&alternatives(path, name, &AUDIO_EXTENSIONS)).ok()?;
-            Some((SampleId::from(*id), content))
-        })
-        .collect();
     // Gains above 100% would need headroom that the samples do not have.
     let volume = source.volume.map_or(1.0, |percent| (percent / 100.0).min(1.0) as f32);
     let sound = |id: ObjectId| {
@@ -113,7 +130,7 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
     };
 
     let mut background = source.objects(channel::BGM);
-    let keys = key_notes(&source, &mut background)?;
+    let keys = key_notes(source, &mut background)?;
     let lanes = KEY_MODES
         .into_iter()
         .find(|lanes| keys.iter().all(|(key, _)| lanes.contains(key) || !ALL_LANES.contains(key)))
@@ -171,10 +188,10 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
             .join(" "),
         level: source.play_level.parse().ok(),
         lane_count: lanes.len() as u8,
-        timing: timing(&source),
+        timing: timing(source),
         notes,
         bgm,
-        bar_lines: source.measures,
+        bar_lines: source.measures.clone(),
         samples,
         background: None,
     })
@@ -273,4 +290,12 @@ fn alternatives(path: &FilePath, name: &str, extensions: &[&str]) -> Vec<FilePat
     let converted: Vec<_> = extensions.iter().map(|extension| named.with_extension(extension)).collect();
 
     [vec![named], converted].concat()
+}
+
+/// Like `alternatives`, but without a file that is not an image, such as a video. A picture may be there in its place.
+fn picture_paths(path: &FilePath, name: &str) -> Vec<FilePath> {
+    let mut paths = alternatives(path, name, &IMAGE_EXTENSIONS);
+    paths.retain(|path| IMAGE_EXTENSIONS.contains(&path.extension().as_str()));
+
+    paths
 }

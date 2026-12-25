@@ -6,3 +6,7 @@ license.workspace = true
 
 [dependencies]
 glam = { workspace = true }
+image = { workspace = true }
+tracing = { workspace = true }
+
+ryg-vfs = { workspace = true }
