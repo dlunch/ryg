@@ -1,4 +1,4 @@
-use std::io::{self, ErrorKind};
+use std::io::ErrorKind;
 
 use ryg_chart::{Beat, BgmAction, Chart, Sound, VoiceId};
 use ryg_dmtr::{Error, load};
@@ -7,7 +7,7 @@ use ryg_dmtr::{Error, load};
 #[path = "../src/keys.rs"]
 mod keys;
 
-use keys::{HEADER_MASK, MODULI};
+use keys::{HEADER_MASK, MODULI, USB_KEY};
 
 const FIRST_KEY: usize = 12;
 /// Undo the exponents of the keys from `FIRST_KEY` on.
@@ -16,12 +16,6 @@ const INVERSE_EXPONENTS: [u64; 3] = [6707115854142817, 1676789355366145, 6707300
 /// Data that starts at a position with this remainder is encrypted with the keys from `FIRST_KEY` on.
 const FIRST_ENTRY: usize = 256 + FIRST_KEY - ENTRY_HEADER_SIZE;
 const ENTRY_HEADER_SIZE: usize = 156;
-
-const USB_KEY_FILE: &str = "USB_16128_10.dat";
-
-fn usb_key() -> [u8; 128] {
-    std::array::from_fn(|index| 255 - index as u8)
-}
 
 fn encrypt(plain: &[u8; 12]) -> Vec<u8> {
     let mut words = Vec::new();
@@ -68,7 +62,7 @@ fn pak(entries: &[(&str, &[u8])]) -> Vec<u8> {
         header[152..].copy_from_slice(&(data_offset as u32).to_le_bytes());
         let first_mask = entries.len() - index;
         let id = 1000 + index as u64;
-        let usb_mask = usb_key()[id as usize % 125];
+        let usb_mask = USB_KEY[id as usize % USB_KEY.len()];
         for (dword, byte) in header.iter_mut().step_by(4).enumerate() {
             *byte ^= usb_mask ^ HEADER_MASK[(first_mask + dword * 4) % 256];
         }
@@ -149,7 +143,7 @@ fn load_files(files: &[(&str, &[u8])]) -> Result<Vec<Chart>, Error> {
 /// Loads a pak with the given patterns and both sounds.
 fn load_patterns(patterns: &[(&str, &[u8])]) -> Vec<Chart> {
     let sounds = [("Song\\test\\SND\\kick.OGG", KICK), ("Song\\test\\SND\\Snare.ogg", SNARE)];
-    load_files(&[("Song_test.pak", &pak(&[patterns, &sounds].concat())), (USB_KEY_FILE, &usb_key())]).unwrap()
+    load_files(&[("Song_test.pak", &pak(&[patterns, &sounds].concat()))]).unwrap()
 }
 
 /// `(content, volume, pan)`.
@@ -303,7 +297,6 @@ fn gives_each_track_a_voice() {
 
 #[test]
 fn merges_patches_from_any_pak_of_the_song() {
-    let key = usb_key();
     let old = pattern(&[(3, note(0, 1, 127, 64, 6))]);
     let new = pattern(&[(3, note(0, 1, 127, 64, 6)), (4, note(48, 2, 127, 64, 6))]);
     let base = pak(&[
@@ -315,12 +308,11 @@ fn merges_patches_from_any_pak_of_the_song() {
     let first = pak(&[("song\\TEST\\snd\\test_org_nm_4key.pt", &new), ("Song\\test\\SND\\snare.ogg", KICK)]);
     let second = pak(&[("Song\\test\\SND\\snare.ogg", SNARE)]);
     let unrelated = b"not reached, as the third patch is missing";
-    let mut files: [(&str, &[u8]); 5] = [
+    let mut files: [(&str, &[u8]); 4] = [
         ("SONG_test.PAK", &base),
         ("Song_test_0001.pak", &first),
         ("Song_test_0002.pak", &second),
         ("Song_test_0004.pak", unrelated),
-        (USB_KEY_FILE, &key),
     ];
 
     for opened in 0..3 {
@@ -333,40 +325,27 @@ fn merges_patches_from_any_pak_of_the_song() {
         assert_eq!(heard(&charts[0], charts[0].notes[1].sound.unwrap()).0, SNARE);
     }
 
-    let without_base = load_files(&[files[1], files[4]]);
+    let without_base = load_files(&[files[1]]);
     assert!(matches!(without_base, Err(Error::Read { name, .. }) if name == "Song_test.pak"));
-    let unreadable_patch = load("Song_test.pak", &base, &|name| match name {
-        USB_KEY_FILE => Ok(key.to_vec()),
-        _ => Err(io::Error::from(ErrorKind::PermissionDenied)),
-    });
+    let unreadable_patch = load("Song_test.pak", &base, &|_| Err(ErrorKind::PermissionDenied.into()));
     assert!(matches!(unreadable_patch, Err(Error::Read { name, .. }) if name == "Song_test_0001.pak"));
 }
 
 #[test]
-fn asks_for_the_usb_key() {
-    let pak = pak(&[]);
-    assert!(load_files(&[("Song_test.pak", &pak), (USB_KEY_FILE, &usb_key())]).unwrap().is_empty());
-
-    let missing = load_files(&[("Song_test.pak", &pak)]).err().unwrap();
-    assert!(matches!(missing, Error::MissingUsbKey));
-    assert!(missing.to_string().contains(USB_KEY_FILE));
-    let short = load_files(&[("Song_test.pak", &pak), (USB_KEY_FILE, &usb_key()[..125])]);
-    assert!(matches!(short, Err(Error::InvalidUsbKey(125))));
-}
-
-#[test]
 fn reports_unreadable_paks() {
-    let load_with_key = |pak: &[u8], key: [u8; 128]| load_files(&[("Song_test.pak", pak), (USB_KEY_FILE, &key)]);
+    let load_pak = |pak: &[u8]| load_files(&[("Song_test.pak", pak)]);
     let pattern = pattern(&[(3, note(0, 1, 127, 64, 6))]);
     let silent = pak(&[("Song\\test\\SND\\test_ORG_NM_4KEY.pt", &pattern)]);
-    assert!(matches!(load_with_key(&silent, usb_key()), Err(Error::MissingSound(path)) if path == "song\\test\\snd\\kick.ogg"));
-    assert!(matches!(load_with_key(&silent, [0; 128]), Err(Error::UnreadableEntry(FIRST_ENTRY))));
-    assert!(matches!(load_with_key(b"PK\x03\x04 not a song pak", usb_key()), Err(Error::NotPak)));
+    assert!(matches!(load_pak(&silent), Err(Error::MissingSound(path)) if path == "song\\test\\snd\\kick.ogg"));
+    assert!(matches!(load_pak(b"PK\x03\x04 not a song pak"), Err(Error::NotPak)));
     for length in 0..silent.len() {
-        assert!(load_with_key(&silent[..length], usb_key()).is_err());
+        assert!(load_pak(&silent[..length]).is_err());
     }
 
+    let mut damaged = silent.clone();
+    damaged[FIRST_ENTRY + ENTRY_HEADER_SIZE - 1] ^= 1;
+    assert!(matches!(load_pak(&damaged), Err(Error::UnreadableEntry(FIRST_ENTRY))));
     let mut damaged = silent;
     damaged[FIRST_ENTRY + ENTRY_HEADER_SIZE + 100] ^= 1;
-    assert!(matches!(load_with_key(&damaged, usb_key()), Err(Error::Checksum(_))));
+    assert!(matches!(load_pak(&damaged), Err(Error::Checksum(_))));
 }

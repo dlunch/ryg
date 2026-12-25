@@ -9,13 +9,11 @@ use zerocopy::{
 
 use crate::{
     Error,
-    keys::{EXPONENTS, HEADER_MASK, MODULI},
+    keys::{EXPONENTS, HEADER_MASK, MODULI, USB_KEY},
 };
 
 /// Which key decrypts the first block of the directory; for a file it depends on its position.
 const DIRECTORY_KEY: u8 = 12;
-/// The rest of the USB key is not used.
-const USED_USB_KEY: u64 = 125;
 
 #[derive(FromBytes, KnownLayout, Immutable, Unaligned)]
 #[repr(C)]
@@ -57,7 +55,7 @@ struct Directory {
 struct EntryHeader {
     packed_size: U32,
     size: U32,
-    /// Selects the byte of the USB key by its masked value.
+    /// Selects the byte of `USB_KEY` by its masked value.
     id: U64,
     name: [u8; 128],
     crc32: U32,
@@ -99,7 +97,7 @@ pub struct Entry<'a> {
 
 impl<'a> Pak<'a> {
     /// Adds the entries of an archive, replacing those with the same path.
-    pub fn add(&mut self, file: &'a [u8], usb_key: &[u8; 128]) -> Result<(), Error> {
+    pub fn add(&mut self, file: &'a [u8]) -> Result<(), Error> {
         let (header, _) = Header::ref_from_prefix(file).map_err(|_| Error::NotPak)?;
         if header.signature != *b"XIP3" {
             return Err(Error::NotPak);
@@ -119,7 +117,7 @@ impl<'a> Pak<'a> {
             }
             let rest = file.get(offset..).ok_or(Error::TruncatedPak)?;
             let (mut header, body) = EntryHeader::read_from_prefix(rest).map_err(|_| Error::TruncatedPak)?;
-            header.unmask(remaining as u8, usb_key);
+            header.unmask(remaining as u8);
 
             let data_offset = offset + size_of::<EntryHeader>();
             if header.data_offset.get() as usize != data_offset {
@@ -153,8 +151,8 @@ impl<'a> Pak<'a> {
 }
 
 impl EntryHeader {
-    fn unmask(&mut self, first_mask: u8, usb_key: &[u8; 128]) {
-        let usb_mask = usb_key[(self.id.get() % USED_USB_KEY) as usize];
+    fn unmask(&mut self, first_mask: u8) {
+        let usb_mask = USB_KEY[(self.id.get() % USB_KEY.len() as u64) as usize];
         let masks = iter::successors(Some(first_mask), |index| Some(index.wrapping_add(size_of::<U32>() as u8)));
         for (byte, mask) in iter::zip(self.as_mut_bytes().iter_mut().step_by(size_of::<U32>()), masks) {
             *byte ^= usb_mask ^ HEADER_MASK[usize::from(mask)];

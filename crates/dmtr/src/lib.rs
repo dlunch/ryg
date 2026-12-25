@@ -16,17 +16,13 @@ use crate::pak::Pak;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{USB_KEY_FILE} is missing: put this 128-byte dump of the game's USB key next to the paks, which cannot be decrypted without it")]
-    MissingUsbKey,
-    #[error("{USB_KEY_FILE} has {0} bytes instead of 128: the paks can only be decrypted with a complete dump of the game's USB key")]
-    InvalidUsbKey(usize),
     #[error("cannot read {name}")]
     Read { name: String, source: io::Error },
     #[error("not a DJMax Trilogy pak")]
     NotPak,
     #[error("unexpected end of the pak")]
     TruncatedPak,
-    #[error("cannot read the pak entry at {0:#x}; the pak is damaged or the dump of the USB key is wrong")]
+    #[error("cannot read the pak entry at {0:#x}")]
     UnreadableEntry(usize),
     #[error("cannot unpack {name}")]
     Unpack { name: String, source: lzokay_native::Error },
@@ -48,26 +44,13 @@ pub enum Error {
     InvalidTempo(f32),
 }
 
-/// Named after the place of the data in the dongle: file 16128, from byte 10 on.
-const USB_KEY_FILE: &str = "USB_16128_10.dat";
-
 /// Loads the patterns of a song, by key mode and then from easy to hard. `pak` is the content of `file_name`, either the base pak of the song or
-/// one of its patches. `read_file` returns a file next to it by name, without regard to case: the other paks of the song and the dump of the USB
-/// key that comes with the game, with which entry names and sizes are masked.
+/// one of its patches. `read_file` returns a file next to it by name, without regard to case: the other paks of the song.
 pub fn load(file_name: &str, pak: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
-    let usb_key = read_file(USB_KEY_FILE).map_err(|source| match source.kind() {
-        ErrorKind::NotFound => Error::MissingUsbKey,
-        _ => Error::Read {
-            name: USB_KEY_FILE.to_owned(),
-            source,
-        },
-    })?;
-    let usb_key = usb_key.as_slice().try_into().map_err(|_| Error::InvalidUsbKey(usb_key.len()))?;
-
     let files = read_paks(file_name, pak, read_file)?;
     let mut pak = Pak::default();
     for file in &files {
-        pak.add(file, usb_key)?;
+        pak.add(file)?;
     }
 
     chart::load(&pak)

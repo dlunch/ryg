@@ -9,7 +9,7 @@ A falling-note rhythm game for the keyboard. It plays existing charts, as a desk
 | BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`) |
 | O2Jam | `.ojn` | The `.ojm` of the song |
 | VOS | `.vos` | None, but a SoundFont (`.sf2`) has to be given to play its MIDI sounds |
-| DJMax Trilogy | `.pak` | The patches of the song (`<song>_0001.pak`, ...) and `USB_16128_10.dat`, a dump of the game's USB key |
+| DJMax Trilogy | `.pak` | The patches of the song (`<song>_0001.pak`, ...) |
 
 A file can contain several charts, such as the difficulties of a song. No charts, sounds or SoundFont come with the game.
 
