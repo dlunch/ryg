@@ -81,6 +81,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryg-loader"
+version = "0.1.0"
+dependencies = [
+ "ryg-bms",
+ "ryg-chart",
+ "ryg-o2jam",
+ "ryg-vos",
+ "thiserror",
+]
+
+[[package]]
 name = "ryg-o2jam"
 version = "0.1.0"
 dependencies = [

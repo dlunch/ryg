@@ -1,0 +1,13 @@
+[package]
+name = "ryg-loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+
+ryg-bms = { workspace = true }
+ryg-chart = { workspace = true }
+ryg-o2jam = { workspace = true }
+ryg-vos = { workspace = true }
