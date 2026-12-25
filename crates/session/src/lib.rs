@@ -29,15 +29,18 @@ pub enum Step {
     Down,
 }
 
+type AutoplayInputs = Peekable<vec::IntoIter<LaneInput>>;
+
 pub struct Session {
     chart: Arc<Chart>,
     player: Player,
     audio: Audio,
     /// Inputs still to be made when the game plays by itself.
-    autoplay: Option<Peekable<vec::IntoIter<LaneInput>>>,
+    autoplay: Option<AutoplayInputs>,
     lanes: Vec<Lane>,
     judged: Option<(Judgment, f64)>,
     settings: Settings,
+    restarts: u32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -59,6 +62,8 @@ pub struct Frame {
     pub judged: Option<(Judgment, f64)>,
     pub tally: Tally,
     pub settings: Settings,
+    /// How often the song has been started over.
+    pub restarts: u32,
     /// Whether every note has been judged and every sound has ended.
     pub is_finished: bool,
 }
@@ -71,10 +76,11 @@ impl Session {
         Ok(Self {
             player: Player::new(&chart),
             audio: Audio::new(&chart, soundfont, settings.volume)?,
-            autoplay: autoplay.then(|| ryg_player::autoplay(&chart).into_iter().peekable()),
+            autoplay: autoplay.then(|| autoplay_inputs(&chart)),
             lanes: vec![Lane::default(); chart.lane_count.into()],
             judged: None,
             settings,
+            restarts: 0,
             chart: Arc::new(chart),
         })
     }
@@ -89,6 +95,16 @@ impl Session {
 
     pub fn start(&self) -> Result<(), ryg_audio::Error> {
         self.audio.start()
+    }
+
+    /// Starts the song over, as if nothing had been played. The settings stay.
+    pub fn restart(&mut self) {
+        self.player = Player::new(&self.chart);
+        self.autoplay = self.is_autoplay().then(|| autoplay_inputs(&self.chart));
+        self.lanes.fill(Lane::default());
+        self.judged = None;
+        self.audio.restart(&self.chart);
+        self.restarts += 1;
     }
 
     /// Judges the key of `lane`, which went down or up at `at`, and plays its sound. Does nothing while the game plays by
@@ -135,6 +151,7 @@ impl Session {
             judged: self.judged,
             tally: self.player.tally().clone(),
             settings: self.settings,
+            restarts: self.restarts,
             is_finished: self.player.is_finished() && self.audio.is_finished(),
         }
     }
@@ -157,6 +174,10 @@ impl Session {
             }
         }
     }
+}
+
+fn autoplay_inputs(chart: &Chart) -> AutoplayInputs {
+    ryg_player::autoplay(chart).into_iter().peekable()
 }
 
 /// The multiple of `size` that is about one step away from `value`, within `range`.

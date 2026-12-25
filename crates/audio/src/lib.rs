@@ -58,17 +58,28 @@ pub enum Error {
 /// State as of the latest device callback.
 #[derive(Clone, Copy)]
 struct Progress {
+    /// Which run through the chart this is about, counted by restarts.
+    run: u32,
     clock: Clock,
     /// Whether nothing is left to play after the buffer it rendered.
     idle: bool,
+}
+
+enum Request {
+    Perform(Action),
+    /// To play `bgm`, pairs of a frame and what happens there, from the start.
+    Restart {
+        bgm: Vec<(u64, Action)>,
+    },
 }
 
 /// The sound of one chart, playing its bgm by itself.
 pub struct Audio {
     stream: Stream,
     sample_rate: SampleRate,
-    actions: Sender<Action>,
-    /// `None` until the output has started.
+    requests: Sender<Request>,
+    run: u32,
+    /// `None` until the output has started. About an earlier run until the output has got to a restart.
     progress: Arc<Mutex<Option<Progress>>>,
 }
 
@@ -107,24 +118,30 @@ impl Audio {
 
         let synthesizer = soundfont.map(|soundfont| synthesizer(soundfont, sample_rate)).transpose()?;
         let mut mixer = Mixer::new(decode_samples(chart, sample_rate), synthesizer, volume);
-        for event in &chart.bgm {
-            let time = LEAD_IN.as_secs_f64() + chart.timing.time_at(event.beat);
-            let action = match event.action {
-                BgmAction::Play(sound) => play_action(sound, &chart.timing, event.beat, sample_rate),
-                BgmAction::Midi { channel, message } => Action::Midi { channel, message },
-            };
-            mixer.schedule(frames(time, sample_rate), action);
+        for (frame, action) in bgm(chart, sample_rate) {
+            mixer.schedule(frame, action);
         }
 
-        let (actions, requested_actions) = mpsc::channel();
+        let (requests, received_requests) = mpsc::channel();
         let progress = Arc::new(Mutex::new(None));
         let callback_progress = progress.clone();
+        let mut run = 0;
         let mut clock = None;
         let stream = device.build_output_stream(
             config,
             move |out: &mut [f32], info: &OutputCallbackInfo| {
-                for action in requested_actions.try_iter() {
-                    mixer.perform(action);
+                for request in received_requests.try_iter() {
+                    match request {
+                        Request::Perform(action) => mixer.perform(action),
+                        Request::Restart { bgm } => {
+                            mixer.reset();
+                            for (frame, action) in bgm {
+                                mixer.schedule(frame, action);
+                            }
+                            run += 1;
+                            clock = None;
+                        }
+                    }
                 }
                 // Measured here, as the clock of a browser advances in steps, just before it calls back.
                 let OutputStreamTimestamp { callback, playback } = info.timestamp();
@@ -136,6 +153,7 @@ impl Audio {
                 // The callback must not wait; when the reader holds the lock, the next callback brings it up to date.
                 if let Ok(mut progress) = callback_progress.try_lock() {
                     *progress = Some(Progress {
+                        run,
                         clock: *clock,
                         idle: mixer.is_idle(),
                     });
@@ -148,7 +166,8 @@ impl Audio {
         Ok(Self {
             stream,
             sample_rate,
-            actions,
+            requests,
+            run: 0,
             progress,
         })
     }
@@ -157,40 +176,50 @@ impl Audio {
         Ok(self.stream.play()?)
     }
 
+    /// Starts `chart`, which has to be the one given to `new`, over from its lead-in.
+    pub fn restart(&mut self, chart: &Chart) {
+        self.run += 1;
+        self.request(Request::Restart {
+            bgm: bgm(chart, self.sample_rate),
+        });
+    }
+
     /// The position in seconds from the start of the chart that is heard at `at`, negative during the lead-in. As it is what is
     /// heard, it already includes the output latency.
     pub fn time_at(&self, at: Instant) -> f64 {
-        let progress = *self.progress.lock().expect("the callback does not panic");
-
-        progress.map_or(0.0, |progress| progress.clock.position_at(at)) - LEAD_IN.as_secs_f64()
+        self.progress().map_or(0.0, |progress| progress.clock.position_at(at)) - LEAD_IN.as_secs_f64()
     }
 
     /// Whether the bgm is over and every voice has ended.
     pub fn is_finished(&self) -> bool {
-        self.progress
-            .lock()
-            .expect("the callback does not panic")
-            .is_some_and(|progress| progress.idle)
+        self.progress().is_some_and(|progress| progress.idle)
     }
 
     /// Plays the sound of `note` as soon as possible.
     pub fn play(&self, note: &Note, timing: &Timing) {
         if let Some(sound) = note.sound {
-            self.request(play_action(sound, timing, note.beat, self.sample_rate));
+            self.request(Request::Perform(play_action(sound, timing, note.beat, self.sample_rate)));
         }
     }
 
     /// Stops the sound of `note`.
     pub fn cut(&self, note: &Note) {
         match note.sound {
-            Some(Sound::Sample { voice, .. }) => self.request(Action::CutVoice(voice)),
-            Some(Sound::MidiNote { channel, key, .. }) => self.request(Action::CutNote { channel, key }),
+            Some(Sound::Sample { voice, .. }) => self.request(Request::Perform(Action::CutVoice(voice))),
+            Some(Sound::MidiNote { channel, key, .. }) => self.request(Request::Perform(Action::CutNote { channel, key })),
             None => {}
         }
     }
 
-    fn request(&self, action: Action) {
-        self.actions.send(action).expect("the stream owns the receiver");
+    /// `None` until the output has got to the current run.
+    fn progress(&self) -> Option<Progress> {
+        let progress = *self.progress.lock().expect("the callback does not panic");
+
+        progress.filter(|progress| progress.run == self.run)
+    }
+
+    fn request(&self, request: Request) {
+        self.requests.send(request).expect("the stream owns the receiver");
     }
 }
 
@@ -240,6 +269,21 @@ fn decode_samples(chart: &Chart, sample_rate: SampleRate) -> HashMap<SampleId, B
                 tracing::warn!("sample {} stays silent: {error}", id.0);
                 None
             }
+        })
+        .collect()
+}
+
+/// The bgm of `chart` as pairs of a frame, counted from the start of the lead-in, and what happens there.
+fn bgm(chart: &Chart, sample_rate: SampleRate) -> Vec<(u64, Action)> {
+    chart
+        .bgm
+        .iter()
+        .map(|event| {
+            let action = match event.action {
+                BgmAction::Play(sound) => play_action(sound, &chart.timing, event.beat, sample_rate),
+                BgmAction::Midi { channel, message } => Action::Midi { channel, message },
+            };
+            (frames(LEAD_IN.as_secs_f64() + chart.timing.time_at(event.beat), sample_rate), action)
         })
         .collect()
 }

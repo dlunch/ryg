@@ -81,6 +81,13 @@ pub struct JudgmentText;
 #[derive(Component)]
 pub struct SettingText;
 
+/// How many of the chart's notes and bar lines have come into view so far.
+#[derive(Resource)]
+pub struct Spawned {
+    notes: usize,
+    bar_lines: usize,
+}
+
 fn lane_width(song: &Song) -> f32 {
     ((WINDOW_SIZE.x - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
 }
@@ -91,6 +98,7 @@ fn lane_x(song: &Song, lane: usize) -> f32 {
 }
 
 pub fn spawn(mut commands: Commands, song: Res<Song>) {
+    commands.insert_resource(Spawned { notes: 0, bar_lines: 0 });
     let lane_width = lane_width(&song);
     for (lane, key) in song.keys.iter().enumerate() {
         let x = lane_x(&song, lane);
@@ -168,27 +176,27 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
     ));
 }
 
-pub fn spawn_notes(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, mut spawned: Local<usize>) {
+pub fn spawn_notes(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, mut spawned: ResMut<Spawned>) {
     let scroll = Scroll::new(&song, &snapshot);
     let width = lane_width(&song) - 2.0 * LANE_GAP;
-    while let Some(note) = song.chart.notes.get(*spawned)
+    while let Some(note) = song.chart.notes.get(spawned.notes)
         && scroll.height(note.beat) < LANES_TOP
     {
         let lane = usize::from(note.lane);
         commands.spawn((
             DespawnOnExit(Screen::Playing),
-            FallingNote(*spawned),
+            FallingNote(spawned.notes),
             Sprite::from_color(NOTE_COLORS[lane % 2], Vec2::new(width, NOTE_HEIGHT)),
             Anchor::BOTTOM_CENTER,
             Transform::from_xyz(lane_x(&song, lane), LANES_TOP, NOTE_LAYER),
         ));
-        *spawned += 1;
+        spawned.notes += 1;
     }
 }
 
-pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, mut spawned: Local<usize>) {
+pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Snapshot>, mut spawned: ResMut<Spawned>) {
     let scroll = Scroll::new(&song, &snapshot);
-    while let Some(&beat) = song.chart.bar_lines.get(*spawned)
+    while let Some(&beat) = song.chart.bar_lines.get(spawned.bar_lines)
         && scroll.height(beat) < LANES_TOP
     {
         commands.spawn((
@@ -197,7 +205,7 @@ pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Sn
             Sprite::from_color(Color::srgb(0.30, 0.30, 0.36), Vec2::new(lane_width(&song) * song.keys.len() as f32, 1.0)),
             Transform::from_xyz(0.0, LANES_TOP, BAR_LINE_LAYER),
         ));
-        *spawned += 1;
+        spawned.bar_lines += 1;
     }
 }
 

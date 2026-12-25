@@ -110,7 +110,7 @@ impl Game {
             .add_systems(Startup, (spawn_camera, start(self.session.clone())))
             .add_systems(OnEnter(Screen::Playing), playfield::spawn)
             .add_systems(OnEnter(Screen::Result), result_screen::spawn)
-            .add_systems(PreUpdate, take_snapshot(self.session))
+            .add_systems(PreUpdate, (take_snapshot(self.session), follow_restarts).chain())
             .add_systems(
                 Update,
                 (
@@ -175,6 +175,14 @@ fn start(session: Arc<Mutex<Session>>) -> impl Fn() -> Result {
 
 fn take_snapshot(session: Arc<Mutex<Session>>) -> impl FnMut(ResMut<Snapshot>) {
     move |mut snapshot| snapshot.0 = session.lock().expect("a panic ends the game").frame(Instant::now())
+}
+
+/// Enters the screen of the song again, which clears it of what was there before the restart.
+fn follow_restarts(snapshot: Res<Snapshot>, mut restarts: Local<u32>, mut screen: ResMut<NextState<Screen>>) {
+    if snapshot.restarts != *restarts {
+        *restarts = snapshot.restarts;
+        screen.set(Screen::Playing);
+    }
 }
 
 fn finish(snapshot: Res<Snapshot>, mut screen: ResMut<NextState<Screen>>) {

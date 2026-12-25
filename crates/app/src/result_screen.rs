@@ -14,7 +14,7 @@ pub fn spawn(mut commands: Commands, snapshot: Res<Snapshot>) {
     for line in &lines {
         info!("{line}");
     }
-    lines.extend([String::new(), "ESC TO QUIT".into()]);
+    lines.extend([String::new(), "R TO RESTART".into(), "ESC TO QUIT".into()]);
 
     commands.spawn((
         DespawnOnExit(Screen::Result),

@@ -41,6 +41,7 @@ macro_rules! key {
 
 const FASTER: &Code = code!(ArrowUp);
 const SLOWER: &Code = code!(ArrowDown);
+const RESTART: &Code = code!(KeyR);
 
 const A: Key = key!(KeyA, "A");
 const S: Key = key!(KeyS, "S");
@@ -93,6 +94,7 @@ pub fn handle_key(session: &mut Session, lane_keys: &[Key], code: &Code, kind: I
     match code {
         FASTER => session.change_speed(Step::Up),
         SLOWER => session.change_speed(Step::Down),
+        RESTART => session.restart(),
         _ => {}
     }
 }

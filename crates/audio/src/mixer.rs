@@ -113,6 +113,17 @@ impl Mixer {
         self.frame
     }
 
+    /// Falls silent, forgets everything scheduled, and counts the frames from 0 again.
+    pub fn reset(&mut self) {
+        self.frame = 0;
+        self.voices.clear();
+        self.queue.clear();
+        self.sounding.clear();
+        if let Some(synthesizer) = &mut self.synthesizer {
+            synthesizer.reset();
+        }
+    }
+
     /// Whether everything scheduled has happened and every voice has ended.
     pub fn is_idle(&self) -> bool {
         self.queue.is_empty() && self.voices.is_empty()
@@ -296,6 +307,21 @@ mod tests {
         assert!(out[..1000].iter().all(|frame| *frame == [0.25; 2]));
         assert!(out[1000..1600].iter().all(|frame| *frame == [0.5; 2]));
         assert!(out[1600..].iter().all(|frame| *frame == [0.25; 2]));
+    }
+
+    #[test]
+    fn reset_mixer_plays_only_what_is_scheduled_afterwards() {
+        let mut mixer = mixer();
+        mixer.schedule(0, play(STEADY, VOICE));
+        mixer.schedule(600, play(STEADY, OTHER_VOICE));
+        render(&mut mixer, 500, 256);
+
+        mixer.reset();
+        mixer.schedule(700, play(IMPULSE, VOICE));
+
+        let out = render(&mut mixer, 1000, 256);
+        assert_eq!(out.iter().position(|frame| *frame != [0.0; 2]), Some(700));
+        assert!(mixer.is_idle());
     }
 
     #[test]
