@@ -66,13 +66,12 @@ fn main() -> anyhow::Result<impl Termination> {
     Ok(ryg_app::run(chart, options)?)
 }
 
-/// Reads `name`, a path relative to `directory` as written in a chart. Charts are authored on case-insensitive file systems,
-/// so each component is looked up in the directory listing without regard to case. Charts are downloaded content; as a listing
-/// has neither `..` nor absolute paths, the names in them cannot lead out of `directory`.
+/// Reads `name`, a path relative to `directory` as written in a chart. Charts are downloaded content; as each component is
+/// looked up in a directory listing, which has neither `..` nor absolute paths, the names in them cannot lead out of
+/// `directory`.
 fn read_file(directory: &Path, name: &str) -> io::Result<Vec<u8>> {
     let mut path = directory.to_path_buf();
-    for component in name.split(['/', '\\']).filter(|component| !component.is_empty() && *component != ".") {
-        let component = component.to_lowercase();
+    for component in ryg_loader::path_components(name) {
         let entry = fs::read_dir(&path)?
             .filter_map(Result::ok)
             .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == component)

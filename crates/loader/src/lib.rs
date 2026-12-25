@@ -18,6 +18,14 @@ pub enum Error {
     Vos(#[from] ryg_vos::Error),
 }
 
+/// The directories and the file that `path`, as written in a chart, leads through, in lowercase. Charts are authored on
+/// case-insensitive file systems, so a component stands for the entry whose name is the same in lowercase.
+pub fn path_components(path: &str) -> impl Iterator<Item = String> {
+    path.split(['/', '\\'])
+        .filter(|component| !component.is_empty() && *component != ".")
+        .map(str::to_lowercase)
+}
+
 /// Parses every chart in the file `file_name` with contents `data`. `read_file` returns a file the chart refers to, by its
 /// path relative to the chart file.
 pub fn load(file_name: &str, data: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Result<Vec<Chart>, Error> {
