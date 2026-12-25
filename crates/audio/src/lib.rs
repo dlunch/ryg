@@ -22,9 +22,6 @@ use web_time::Instant;
 
 use crate::mixer::{Action, Frame, Mixer};
 
-/// Time between the start of the output and the start of the chart, for the player to get ready.
-const LEAD_IN: Duration = Duration::from_secs(2);
-
 /// Frames per device callback. The device keeps two of them queued, so a key press sounds after two to three. Halving it lets
 /// the output run dry on a loaded machine. The browser runs the callback on its main thread between animation frames, so it
 /// needs enough audio ahead to outlast one.
@@ -77,6 +74,7 @@ enum Request {
 pub struct Audio {
     stream: Stream,
     sample_rate: SampleRate,
+    lead_in: Duration,
     requests: Sender<Request>,
     run: u32,
     /// `None` until the output has started. About an earlier run until the output has got to a restart.
@@ -84,8 +82,9 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Prepares the output, silent until `start`. `soundfont` is the contents of an .sf2 file.
-    pub fn new(chart: &Chart, soundfont: Option<&[u8]>, volume: f32) -> Result<Self, Error> {
+    /// Prepares the output, silent until `start`. `soundfont` is the contents of an .sf2 file, `lead_in` the time between the
+    /// start of the output and the start of the chart.
+    pub fn new(chart: &Chart, soundfont: Option<&[u8]>, volume: f32, lead_in: Duration) -> Result<Self, Error> {
         let mut sounds = chart
             .notes
             .iter()
@@ -118,7 +117,7 @@ impl Audio {
 
         let synthesizer = soundfont.map(|soundfont| synthesizer(soundfont, sample_rate)).transpose()?;
         let mut mixer = Mixer::new(decode_samples(chart, sample_rate), synthesizer, volume);
-        for (frame, action) in bgm(chart, sample_rate) {
+        for (frame, action) in bgm(chart, lead_in, sample_rate) {
             mixer.schedule(frame, action);
         }
 
@@ -166,6 +165,7 @@ impl Audio {
         Ok(Self {
             stream,
             sample_rate,
+            lead_in,
             requests,
             run: 0,
             progress,
@@ -180,14 +180,14 @@ impl Audio {
     pub fn restart(&mut self, chart: &Chart) {
         self.run += 1;
         self.request(Request::Restart {
-            bgm: bgm(chart, self.sample_rate),
+            bgm: bgm(chart, self.lead_in, self.sample_rate),
         });
     }
 
     /// The position in seconds from the start of the chart that is heard at `at`, negative during the lead-in. As it is what is
     /// heard, it already includes the output latency.
     pub fn time_at(&self, at: Instant) -> f64 {
-        self.progress().map_or(0.0, |progress| progress.clock.position_at(at)) - LEAD_IN.as_secs_f64()
+        self.progress().map_or(0.0, |progress| progress.clock.position_at(at)) - self.lead_in.as_secs_f64()
     }
 
     /// Whether the bgm is over and every voice has ended.
@@ -274,7 +274,7 @@ fn decode_samples(chart: &Chart, sample_rate: SampleRate) -> HashMap<SampleId, B
 }
 
 /// The bgm of `chart` as pairs of a frame, counted from the start of the lead-in, and what happens there.
-fn bgm(chart: &Chart, sample_rate: SampleRate) -> Vec<(u64, Action)> {
+fn bgm(chart: &Chart, lead_in: Duration, sample_rate: SampleRate) -> Vec<(u64, Action)> {
     chart
         .bgm
         .iter()
@@ -283,7 +283,7 @@ fn bgm(chart: &Chart, sample_rate: SampleRate) -> Vec<(u64, Action)> {
                 BgmAction::Play(sound) => play_action(sound, &chart.timing, event.beat, sample_rate),
                 BgmAction::Midi { channel, message } => Action::Midi { channel, message },
             };
-            (frames(LEAD_IN.as_secs_f64() + chart.timing.time_at(event.beat), sample_rate), action)
+            (frames(lead_in.as_secs_f64() + chart.timing.time_at(event.beat), sample_rate), action)
         })
         .collect()
 }

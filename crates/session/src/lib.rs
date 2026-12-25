@@ -3,12 +3,18 @@
 //! Inputs are judged and heard when they are given, at the time they are stamped with. Whoever draws the game asks for a
 //! `Frame` whenever it needs one; when and how often it does has no influence on the judgments.
 
-use std::{iter::Peekable, ops::RangeInclusive, sync::Arc, vec};
+use std::{iter::Peekable, ops::RangeInclusive, sync::Arc, time::Duration, vec};
 
 use ryg_audio::Audio;
 use ryg_chart::{BgmAction, BgmEvent, Chart};
 use ryg_player::{Event, InputKind, Judgment, LaneInput, NoteState, Player, Tally};
 use web_time::Instant;
+
+/// Seconds counted down before a song.
+const COUNTDOWN: u32 = 3;
+/// Time from the end of the countdown to the start of the chart, which may begin with a note.
+const GET_READY: Duration = Duration::from_secs(1);
+const LEAD_IN: Duration = Duration::from_secs(COUNTDOWN as u64).saturating_add(GET_READY);
 
 /// Scroll speeds to choose from.
 pub const SPEEDS: RangeInclusive<f32> = 0.25..=10.0;
@@ -54,6 +60,8 @@ struct Lane {
 pub struct Frame {
     /// Seconds from the start of the chart, negative during the lead-in.
     pub time: f64,
+    /// The number to call out before the song, down to 1.
+    pub countdown: Option<u32>,
     /// Whether the key of each lane is down, or has been since the last frame.
     pub lit_lanes: Vec<bool>,
     /// By index into `Chart::notes`.
@@ -75,7 +83,7 @@ impl Session {
 
         Ok(Self {
             player: Player::new(&chart),
-            audio: Audio::new(&chart, soundfont, settings.volume)?,
+            audio: Audio::new(&chart, soundfont, settings.volume, LEAD_IN)?,
             autoplay: autoplay.then(|| autoplay_inputs(&chart)),
             lanes: vec![Lane::default(); chart.lane_count.into()],
             judged: None,
@@ -142,6 +150,7 @@ impl Session {
 
         Frame {
             time,
+            countdown: countdown(time),
             lit_lanes: self
                 .lanes
                 .iter_mut()
@@ -174,6 +183,13 @@ impl Session {
             }
         }
     }
+}
+
+fn countdown(time: f64) -> Option<u32> {
+    let left = -time - GET_READY.as_secs_f64();
+
+    // The sound takes a moment to come out, in which the time is before the lead-in.
+    (left > 0.0).then(|| (left.ceil() as u32).min(COUNTDOWN))
 }
 
 fn autoplay_inputs(chart: &Chart) -> AutoplayInputs {

@@ -119,6 +119,7 @@ impl Game {
                     playfield::place_notes,
                     playfield::place_bar_lines,
                     playfield::light_lanes,
+                    playfield::show_countdown,
                     playfield::show_score,
                     playfield::show_combo,
                     playfield::show_judgment,

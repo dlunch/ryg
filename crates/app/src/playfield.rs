@@ -73,6 +73,9 @@ pub struct LaneLight(usize);
 pub struct ScoreText;
 
 #[derive(Component)]
+pub struct CountdownText;
+
+#[derive(Component)]
 pub struct ComboText;
 
 #[derive(Component)]
@@ -159,6 +162,13 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         Text2d::default(),
         TextFont::from_font_size(20.0),
         Transform::from_xyz(0.0, header_y, TEXT_LAYER),
+    ));
+    commands.spawn((
+        DespawnOnExit(Screen::Playing),
+        CountdownText,
+        Text2d::default(),
+        TextFont::from_font_size(120.0),
+        Transform::from_xyz(0.0, (LANES_TOP + JUDGMENT_LINE) / 2.0, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
@@ -264,6 +274,11 @@ pub fn light_lanes(snapshot: Res<Snapshot>, mut lights: Query<(&LaneLight, &mut 
             Visibility::Hidden
         });
     }
+}
+
+pub fn show_countdown(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<CountdownText>>) {
+    let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
+    text.set_if_neq(snapshot.countdown.map(|count| count.to_string()).unwrap_or_default());
 }
 
 pub fn show_score(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ScoreText>>) {
