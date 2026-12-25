@@ -1,9 +1,9 @@
 //! The `.ojn` note file: a header and, for each difficulty, a list of blocks that divide one measure of one channel into equal cells.
 
-use std::{collections::HashMap, iter, ops::RangeInclusive};
+use std::{collections::HashMap, iter, mem::size_of, ops::RangeInclusive};
 
 use encoding_rs::Encoding;
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, Sound, Timing, VoiceId};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, ChartInfo, Note, Sound, Timing, VoiceId};
 use zerocopy::{
     FromBytes, Immutable, KnownLayout, Unaligned,
     little_endian::{F32, U16, U32},
@@ -34,8 +34,10 @@ struct Header {
     _encoder_version: F32,
     _genre: U32,
     tempo: F32,
-    _levels: [U16; 4],
+    levels: [U16; 3],
+    _unused_level: U16,
     _event_counts: [U32; 3],
+    /// These count a hold twice, for its start and its end.
     _note_counts: [U32; 3],
     _measure_counts: [U32; 3],
     block_counts: [U32; 3],
@@ -53,6 +55,8 @@ struct Header {
     block_offsets: [U32; 3],
     _cover_offset: U32,
 }
+
+pub const HEADER_SIZE: usize = size_of::<Header>();
 
 #[derive(FromBytes, KnownLayout, Immutable, Unaligned)]
 #[repr(C)]
@@ -160,9 +164,29 @@ impl<'a> Song<'a> {
     }
 
     pub fn charts(&self, samples: &Samples) -> Result<Vec<Chart>, Error> {
-        iter::zip(DIFFICULTIES, iter::zip(self.header.block_offsets, self.header.block_counts))
+        iter::zip(self.names(), iter::zip(self.header.block_offsets, self.header.block_counts))
             .map(|(name, (offset, count))| self.chart(name, &self.blocks(offset, count)?, samples))
             .collect()
+    }
+
+    /// Describes `charts` by the header alone.
+    pub fn infos(&self) -> Result<Vec<ChartInfo>, Error> {
+        self.names()
+            .map(|name| {
+                Ok(ChartInfo {
+                    title: self.text(&self.header.title),
+                    artist: self.text(&self.header.artist),
+                    name,
+                    lane_count: LANE_COUNT,
+                    note_count: None,
+                    bpm: tempo(self.header.tempo)?,
+                })
+            })
+            .collect()
+    }
+
+    fn names(&self) -> impl Iterator<Item = String> {
+        iter::zip(DIFFICULTIES, self.header.levels).map(|(difficulty, level)| format!("{difficulty} {level}"))
     }
 
     fn text(&self, field: &[u8]) -> String {
@@ -198,7 +222,7 @@ impl<'a> Song<'a> {
             .collect()
     }
 
-    fn chart(&self, name: &str, blocks: &[Block], samples: &Samples) -> Result<Chart, Error> {
+    fn chart(&self, name: String, blocks: &[Block], samples: &Samples) -> Result<Chart, Error> {
         let bar_lines = bar_lines(blocks)?;
         let positions = |block: &Block, count: usize| {
             let start = bar_lines[block.measure];
@@ -266,7 +290,7 @@ impl<'a> Song<'a> {
         Ok(Chart {
             title: self.text(&self.header.title),
             artist: self.text(&self.header.artist),
-            name: name.to_owned(),
+            name,
             lane_count: LANE_COUNT,
             timing: Timing::new(tempo(self.header.tempo)?, &tempo_changes, &[]),
             notes,

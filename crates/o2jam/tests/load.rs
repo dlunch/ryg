@@ -3,8 +3,8 @@ use std::{
     iter,
 };
 
-use ryg_chart::{Beat, BgmAction, Chart, Sound};
-use ryg_o2jam::{Error, load};
+use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound};
+use ryg_o2jam::{Error, load, scan};
 
 const TAP: u8 = 0;
 const HOLD_START: u8 = 2;
@@ -21,18 +21,21 @@ fn block(measure: u32, channel: u16, cells: &[[u8; 4]]) -> Vec<u8> {
     [header, cells.concat()].concat()
 }
 
-/// A note file at 120 bpm whose three difficulties share the given blocks.
+const HEADER_SIZE: usize = 300;
+
+/// A note file at 120 bpm whose three difficulties, of the levels 3, 12 and 140, share the given blocks.
 fn ojn(title: &[u8], artist: &[u8], blocks: &[Vec<u8>]) -> Vec<u8> {
-    let mut file = vec![0; 300];
+    let mut file = vec![0; HEADER_SIZE];
     let mut put = |offset: usize, bytes: &[u8]| file[offset..][..bytes.len()].copy_from_slice(bytes);
     put(4, b"ojn\0");
     put(16, &120f32.to_le_bytes());
+    put(20, &[3, 0, 12, 0, 140, 0]);
     put(108, title);
     put(172, artist);
     put(236, b"song.ojm");
     for difficulty in 0..3 {
         put(64 + difficulty * 4, &(blocks.len() as u32).to_le_bytes());
-        put(284 + difficulty * 4, &300u32.to_le_bytes());
+        put(284 + difficulty * 4, &(HEADER_SIZE as u32).to_le_bytes());
     }
     file.extend(blocks.concat());
     file
@@ -137,7 +140,7 @@ fn places_notes_and_sounds_by_measure() {
 
     assert_eq!(
         charts.iter().map(|chart| chart.name.as_str()).collect::<Vec<_>>(),
-        ["Easy", "Normal", "Hard"]
+        ["Easy 3", "Normal 12", "Hard 140"]
     );
     let chart = &charts[2];
     assert_eq!((chart.title.as_str(), chart.artist.as_str(), chart.lane_count), ("Title", "Artist", 7));
@@ -160,6 +163,19 @@ fn places_notes_and_sounds_by_measure() {
         ]
     );
     assert_eq!(background(chart), [(6.0, &b"track"[..], 0.9375, 0.0), (7.0, first_key, 1.0, 0.0)]);
+}
+
+#[test]
+fn scans_what_a_song_list_shows_from_the_header() {
+    let ojn = ojn(b"Title", b"Artist", &[block(0, 2, &[note(1, 0, TAP)])]);
+
+    let shown = |info: ChartInfo| (info.title, info.artist, info.name, info.lane_count, info.bpm);
+    let scanned: Vec<_> = scan(&ojn[..HEADER_SIZE]).unwrap().into_iter().map(shown).collect();
+    let expected = ["Easy 3", "Normal 12", "Hard 140"].map(|name| ("Title".to_owned(), "Artist".to_owned(), name.to_owned(), 7, 120.0));
+    assert_eq!(scanned, expected);
+    let loaded: Vec<_> = load_with(&ojn, m30(&[])).iter().map(|chart| shown(chart.info())).collect();
+    assert_eq!(loaded, expected);
+    assert!(matches!(scan(&ojn[..HEADER_SIZE - 1]), Err(Error::Truncated(_))));
 }
 
 #[test]
@@ -250,7 +266,7 @@ fn rejects_malformed_files() {
     let valid = ojn(b"", b"", &[block(0, 2, &[note(1, 0, TAP)])]);
     let sounds = |_: &str| Ok(m30(&[]));
 
-    assert!(matches!(load(&valid[..299], &sounds), Err(Error::Truncated(_))));
+    assert!(matches!(load(&valid[..HEADER_SIZE - 1], &sounds), Err(Error::Truncated(_))));
     assert!(matches!(load(&valid[..valid.len() - 1], &sounds), Err(Error::Truncated(_))));
     assert!(matches!(
         load(&ojn(b"", b"", &[block(u32::MAX, 2, &[])]), &sounds),

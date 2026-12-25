@@ -4,12 +4,14 @@ mod ojm;
 mod ojn;
 mod text;
 
-use std::io;
+use std::io::{self, Read};
 
-use ryg_chart::Chart;
+use ryg_chart::{Chart, ChartInfo};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("cannot read the OJN file")]
+    Read(#[from] io::Error),
     #[error("not an OJN file")]
     NotOjn,
     #[error("unexpected end of the {0} file")]
@@ -37,4 +39,12 @@ pub fn load(ojn: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Resu
     let container = read_file(&name).map_err(|source| Error::ReadSounds { name, source })?;
 
     song.charts(&ojm::load(&container)?)
+}
+
+/// Describes the charts that `load` returns for the `.ojn` file `ojn`, of which only the header is read.
+pub fn scan(ojn: impl Read) -> Result<Vec<ChartInfo>, Error> {
+    let mut header = Vec::new();
+    ojn.take(ojn::HEADER_SIZE as u64).read_to_end(&mut header)?;
+
+    ojn::Song::parse(&header)?.infos()
 }
