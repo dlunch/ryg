@@ -15,6 +15,7 @@ use zerocopy::{
 use crate::{
     Error,
     keys::{EXPONENTS, HEADER_MASK, MODULI, USB_KEY},
+    name,
 };
 
 /// Which key decrypts the first block of the directory; for a file it depends on its position.
@@ -129,7 +130,7 @@ impl Pak {
             let packed_size = u64::from(header.packed_size.get());
             offset = data_offset + packed_size;
 
-            let path = header.name.split(|byte| *byte == 0).next().unwrap_or_default().to_vec();
+            let path = name(&header.name).to_vec();
             let lowercase_path = path.to_ascii_lowercase();
             if !is_needed(&lowercase_path) {
                 continue;
@@ -181,10 +182,10 @@ impl Entry {
         compressed.truncate(sizes.decrypted());
         compressed.extend(rest);
 
-        let name = || String::from_utf8_lossy(&self.path).into_owned();
-        let content = lzokay_native::decompress_all_bounded(&compressed, self.size).map_err(|source| Error::Unpack { name: name(), source })?;
+        let path = || String::from_utf8_lossy(&self.path).into_owned();
+        let content = lzokay_native::decompress_all_bounded(&compressed, self.size).map_err(|source| Error::Unpack { path: path(), source })?;
         if crc32fast::hash(&content) != self.crc32 {
-            return Err(Error::Checksum(name()));
+            return Err(Error::Checksum(path()));
         }
 
         Ok(content)

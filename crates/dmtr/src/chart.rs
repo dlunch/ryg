@@ -8,8 +8,8 @@ use std::{
 use ryg_chart::{BgmAction, BgmEvent, Chart, ChartInfo, Note, SampleId, Sound, Timing, VoiceId};
 
 use crate::{
-    Error,
-    pak::Pak,
+    Error, directory,
+    pak::{self, Pak},
     pattern::{Event, Pattern, Volume},
 };
 
@@ -40,37 +40,68 @@ pub fn scan(pak: &Pak) -> Result<Vec<ChartInfo>, Error> {
     Ok(charts.iter().map(Chart::info).collect())
 }
 
+/// The file of a playable pattern. Only its name tells the key mode and the difficulty.
+pub struct PatternFile<'a> {
+    lanes: &'static [usize],
+    difficulty: &'static str,
+    /// In lower case.
+    directory: &'a [u8],
+    song: &'a [u8],
+    entry: &'a pak::Entry,
+}
+
+/// The patterns of the charts that `load` returns, in the same order.
+pub fn pattern_files(pak: &Pak) -> impl Iterator<Item = PatternFile<'_>> {
+    let kinds = KEY_MODES.iter().flat_map(|lanes| DIFFICULTIES.map(|difficulty| (*lanes, difficulty)));
+
+    kinds.flat_map(|(lanes, difficulty)| {
+        let suffix = format!("_org_{difficulty}_{}key.pt", lanes.len()).to_ascii_lowercase();
+        pak.entries().filter_map(move |(path, entry)| {
+            let directory = directory(path);
+            let song = path.strip_suffix(suffix.as_bytes())?.len();
+            Some(PatternFile {
+                lanes,
+                difficulty,
+                directory,
+                song: &entry.path[directory.len()..song],
+                entry,
+            })
+        })
+    })
+}
+
+impl PatternFile<'_> {
+    /// In the directory `BGA` next to the one of the patterns and the sounds.
+    pub fn loading_scene_path(&self) -> Vec<u8> {
+        let name = format!("bga\\{}_loading.vcq", self.difficulty.to_ascii_lowercase());
+
+        [directory(&self.directory[..self.directory.len().saturating_sub(1)]), name.as_bytes()].concat()
+    }
+}
+
 /// `read_sounds` returns the samples of a pattern, given the directory it is in.
 fn convert_patterns(
     pak: &Pak,
     mut read_sounds: impl FnMut(&[u8], &Pattern) -> Result<HashMap<SampleId, Arc<[u8]>>, Error>,
 ) -> Result<Vec<Chart>, Error> {
     let mut charts = Vec::new();
-    for tracks in KEY_MODES {
-        for difficulty in DIFFICULTIES {
-            // Only the file name tells the key mode and the difficulty.
-            let suffix = format!("_org_{difficulty}_{}key.pt", tracks.len()).to_ascii_lowercase();
-            for (path, entry) in pak.entries().filter(|(path, _)| path.ends_with(suffix.as_bytes())) {
-                let directory = &path[..path.iter().rposition(|byte| *byte == b'\\').map_or(0, |separator| separator + 1)];
-                let song = &entry.path[directory.len()..path.len() - suffix.len()];
-                let pattern = Pattern::parse(&entry.read()?)?;
-                let samples = read_sounds(directory, &pattern)?;
-                let Arrangement { notes, bgm, timing } = arrange(&pattern, tracks, &samples);
+    for file in pattern_files(pak) {
+        let pattern = Pattern::parse(&file.entry.read()?)?;
+        let samples = read_sounds(file.directory, &pattern)?;
+        let Arrangement { notes, bgm, timing } = arrange(&pattern, file.lanes, &samples);
 
-                charts.push(Chart {
-                    title: String::from_utf8_lossy(song).into_owned(),
-                    artist: String::new(),
-                    name: format!("{}KEY {difficulty}", tracks.len()),
-                    level: None,
-                    lane_count: tracks.len() as u8,
-                    timing,
-                    notes,
-                    bgm,
-                    bar_lines: pattern.bar_lines,
-                    samples,
-                });
-            }
-        }
+        charts.push(Chart {
+            title: String::from_utf8_lossy(file.song).into_owned(),
+            artist: String::new(),
+            name: format!("{}KEY {}", file.lanes.len(), file.difficulty),
+            level: None,
+            lane_count: file.lanes.len() as u8,
+            timing,
+            notes,
+            bgm,
+            bar_lines: pattern.bar_lines,
+            samples,
+        });
     }
 
     Ok(charts)
@@ -94,7 +125,7 @@ fn read_sounds(pak: &Pak, directory: &[u8], pattern: &Pattern, files: &mut Sound
             None => {
                 let entry = pak
                     .entry(&path)
-                    .ok_or_else(|| Error::MissingSound(String::from_utf8_lossy(&path).into_owned()))?;
+                    .ok_or_else(|| Error::MissingFile(String::from_utf8_lossy(&path).into_owned()))?;
                 let content: Arc<[u8]> = entry.read()?.into();
                 files.insert(path, content.clone());
                 content

@@ -1,9 +1,12 @@
 //! DJMax Trilogy songs: `.pak` archives holding the patterns of a song and the sounds they play.
 
+mod animation;
 mod chart;
+mod clip;
 mod keys;
 mod pak;
 mod pattern;
+mod timeline;
 
 use std::{
     collections::HashMap,
@@ -12,7 +15,10 @@ use std::{
     sync::Arc,
 };
 
+use image::ImageError;
+use ryg_animation::Animation;
 use ryg_chart::{Chart, ChartInfo};
+use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
 use crate::pak::Pak;
 
@@ -28,16 +34,16 @@ pub enum Error {
     TruncatedPak,
     #[error("cannot read the pak entry at {0:#x}")]
     UnreadableEntry(u64),
-    #[error("cannot unpack {name}")]
-    Unpack { name: String, source: lzokay_native::Error },
+    #[error("cannot unpack {path}")]
+    Unpack { path: String, source: lzokay_native::Error },
     #[error("checksum mismatch in {0}")]
     Checksum(String),
-    #[error("a pattern plays {0}, which is not in the pak")]
-    MissingSound(String),
+    #[error("{0} is not in the pak")]
+    MissingFile(String),
+    #[error("unexpected end of a file in the pak")]
+    Truncated,
     #[error("not a pattern file")]
     NotPattern,
-    #[error("unexpected end of the pattern")]
-    TruncatedPattern,
     #[error("unknown pattern version {0:#x}")]
     UnknownVersion(u16),
     #[error("unknown pattern event {0}")]
@@ -46,6 +52,18 @@ pub enum Error {
     InvalidLength { ticks: u32, ticks_per_measure: u16 },
     #[error("invalid tempo {0}")]
     InvalidTempo(f32),
+    #[error("not a timeline or clip file")]
+    NotAnimation,
+    #[error("unknown clip version {0:#x}")]
+    UnknownClipVersion(u32),
+    #[error("unknown timeline cue {0}")]
+    UnknownCue(u32),
+    #[error("unknown picture cycle {0}")]
+    UnknownCycle(u32),
+    #[error("unknown blend factor {0}")]
+    UnknownBlendFactor(u32),
+    #[error(transparent)]
+    Image(#[from] ImageError),
 }
 
 impl From<io::Error> for Error {
@@ -68,14 +86,19 @@ pub fn other_paks<T>(file_name: &str, find: impl Fn(&str) -> Option<T>) -> HashM
 /// Loads the patterns of a song, by key mode and then from easy to hard. `pak` is the content of `file_name`, either the base pak of the song or
 /// one of its patches, and `files` has the contents of its `other_paks`.
 pub fn load(file_name: &str, pak: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart>, Error> {
-    let pak = read_paks(
-        file_name,
-        Cursor::new(pak),
-        |name| files.get(name).map(|file| Cursor::new(&file[..])),
-        |_| true,
-    )?;
+    let pak = open(file_name, pak, files)?;
 
     chart::load(&pak)
+}
+
+/// The animation that the game shows, over and over, while it loads the chart with an index in what `load` returns. The parameters are those of `load`.
+pub fn loading_scene(file_name: &str, pak: &[u8], files: &HashMap<String, Arc<[u8]>>, index: usize) -> Result<Option<Animation>, Error> {
+    let pak = open(file_name, pak, files)?;
+    let Some(file) = chart::pattern_files(&pak).nth(index) else {
+        return Ok(None);
+    };
+
+    animation::load(&pak, &file.loading_scene_path())
 }
 
 /// Describes the charts that `load` returns. Of the paks, only the patterns and the headers of the other entries are read.
@@ -101,6 +124,13 @@ fn pak_names(file_name: &str) -> impl Iterator<Item = String> {
     iter::once(format!("{song}.pak")).chain((1..=9999).map(move |patch| format!("{song}_{patch:04}.pak")))
 }
 
+/// Gathers the paks of a song with all their entries. The parameters are those of `load`.
+fn open(file_name: &str, pak: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Pak, Error> {
+    let take = |name: &str| files.get(name).map(|file| Cursor::new(&file[..]));
+
+    read_paks(file_name, Cursor::new(pak), take, |_| true)
+}
+
 /// Gathers the paks of a song: `opened`, which is `file_name`, and those that `take` returns by name. The content of an entry is read if `is_needed`
 /// says so of its lower-case path.
 fn read_paks<F: Read + Seek>(
@@ -123,4 +153,22 @@ fn read_paks<F: Read + Seek>(
     }
 
     Ok(pak)
+}
+
+/// The part of a path up to its last separator.
+fn directory(path: &[u8]) -> &[u8] {
+    &path[..path.iter().rposition(|byte| *byte == b'\\').map_or(0, |separator| separator + 1)]
+}
+
+/// Takes a value off the front of `rest`.
+fn take<'a, T: FromBytes + KnownLayout + Immutable + Unaligned>(rest: &mut &'a [u8]) -> Result<&'a T, Error> {
+    let (value, next) = T::ref_from_prefix(rest).map_err(|_| Error::Truncated)?;
+    *rest = next;
+
+    Ok(value)
+}
+
+/// The name in a field of a fixed size. What comes after its end has no meaning.
+fn name(field: &[u8]) -> &[u8] {
+    field.split(|byte| *byte == 0).next().unwrap_or_default()
 }

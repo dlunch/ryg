@@ -4801,6 +4801,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa4bcfea87b1b7f7a4c3eecc18934a88943b0cd3c16b69965aed94ffa4868954"
 
 [[package]]
+name = "ryg-animation"
+version = "0.1.0"
+dependencies = [
+ "glam",
+]
+
+[[package]]
 name = "ryg-app"
 version = "0.1.0"
 dependencies = [
@@ -4871,10 +4878,14 @@ name = "ryg-dmtr"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "glam",
+ "image",
  "lzokay-native",
  "rand_mt",
+ "ryg-animation",
  "ryg-chart",
  "thiserror 2.0.24",
+ "tracing",
  "zerocopy",
 ]
 

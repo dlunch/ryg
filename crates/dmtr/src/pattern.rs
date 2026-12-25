@@ -9,7 +9,7 @@ use zerocopy::{
     little_endian::{F32, U16, U32},
 };
 
-use crate::Error;
+use crate::{Error, name, take};
 
 /// Older patterns have narrower structures and are not encrypted.
 const CURRENT_VERSION: u16 = 0x100;
@@ -193,7 +193,7 @@ pub struct Pattern {
 
 impl Pattern {
     pub fn parse(file: &[u8]) -> Result<Self, Error> {
-        let (header, body) = Header::ref_from_prefix(file).map_err(|_| Error::TruncatedPattern)?;
+        let (header, body) = Header::ref_from_prefix(file).map_err(|_| Error::Truncated)?;
         if header.signature != *b"PTFF" {
             return Err(Error::NotPattern);
         }
@@ -225,7 +225,7 @@ impl Pattern {
                 let instrument: &Instrument = take(&mut rest)?;
                 (instrument.index.get(), &instrument.file_name)
             };
-            instruments.insert(index, file_name.split(|byte| *byte == 0).next().unwrap_or_default().to_vec());
+            instruments.insert(index, name(file_name).to_vec());
         }
 
         let mut tracks = Vec::new();
@@ -237,14 +237,14 @@ impl Pattern {
             if !is_old {
                 take::<U16>(&mut rest)?;
             }
-            let (events, next) = rest.split_at_checked(track.events_size.get() as usize).ok_or(Error::TruncatedPattern)?;
+            let (events, next) = rest.split_at_checked(track.events_size.get() as usize).ok_or(Error::Truncated)?;
             rest = next;
 
             let mut events = if is_old {
-                let events = <[OldEvent]>::ref_from_bytes(events).map_err(|_| Error::TruncatedPattern)?;
+                let events = <[OldEvent]>::ref_from_bytes(events).map_err(|_| Error::Truncated)?;
                 events.iter().map(RawEvent::from).collect()
             } else {
-                <[RawEvent]>::ref_from_bytes(events).map_err(|_| Error::TruncatedPattern)?.to_vec()
+                <[RawEvent]>::ref_from_bytes(events).map_err(|_| Error::Truncated)?.to_vec()
             };
             events.sort_by_key(|event| event.tick.get());
 
@@ -264,13 +264,6 @@ impl Pattern {
             tracks,
         })
     }
-}
-
-fn take<'a, T: FromBytes + KnownLayout + Immutable + Unaligned>(rest: &mut &'a [u8]) -> Result<&'a T, Error> {
-    let (value, next) = T::ref_from_prefix(rest).map_err(|_| Error::TruncatedPattern)?;
-    *rest = next;
-
-    Ok(value)
 }
 
 fn tempo(value: F32) -> Result<f64, Error> {

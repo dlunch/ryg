@@ -22,6 +22,7 @@ cpal = "0.18.2"
 crc32fast = { version = "1", default-features = false }
 encoding_rs = "0.8"
 futures-util = { version = "0.3", default-features = false }
+glam = "0.33"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
 js-sys = "0.3"
 libc = "0.2"
@@ -43,6 +44,7 @@ winit = "0.30"
 x11-dl = "2.21"
 zerocopy = { version = "0.8", features = ["derive", "std"] }
 
+ryg-animation = { path = "crates/animation" }
 ryg-app = { path = "crates/app" }
 ryg-audio = { path = "crates/audio" }
 ryg-bms = { path = "crates/bms" }
