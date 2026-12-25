@@ -326,8 +326,8 @@ impl Tally {
     }
 }
 
-/// How long autoplay keeps the key of a tap down.
-const TAP_DURATION: f64 = 0.05;
+/// How long autoplay keeps the key of a tap down, which is about as long as a player does.
+const TAP_DURATION: f64 = 0.08;
 
 /// Inputs that play `chart` perfectly, sorted by time.
 pub fn autoplay(chart: &Chart) -> Vec<LaneInput> {

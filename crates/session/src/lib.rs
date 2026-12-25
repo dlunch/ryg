@@ -3,12 +3,17 @@
 //! Inputs are judged and heard when they are given, at the time they are stamped with. Whoever draws the game asks for a
 //! `Frame` whenever it needs one; when and how often it does has no influence on the judgments.
 
+mod lane;
+
 use std::{iter::Peekable, ops::RangeInclusive, sync::Arc, time::Duration, vec};
 
 use ryg_audio::Audio;
 use ryg_chart::{BgmAction, BgmEvent, Chart};
 use ryg_player::{Event, InputKind, Judgment, LaneInput, NoteState, Player, Tally};
 use web_time::Instant;
+
+pub use self::lane::Lane;
+use self::lane::LaneState;
 
 /// What comes before the chart, which may begin with a note.
 #[derive(Clone, Copy)]
@@ -67,22 +72,11 @@ pub struct Session {
     lead_in: LeadIn,
     /// Inputs still to be made when the game plays by itself.
     autoplay: Option<AutoplayInputs>,
-    lanes: Vec<Lane>,
-    /// Whether the key of each lane is down.
-    keys: Vec<bool>,
+    lanes: Vec<LaneState>,
     judged: Option<Judged>,
     combo_broken: Option<f64>,
     settings: Settings,
     restarts: u32,
-}
-
-/// What there is to see of a lane apart from its notes.
-#[derive(Clone, Copy, Default)]
-pub struct Lane {
-    /// Whether the key is down, or has been since the last frame.
-    pub is_lit: bool,
-    /// The latest judgment of its notes.
-    pub judged: Option<Judged>,
 }
 
 #[derive(Clone, Copy)]
@@ -127,8 +121,7 @@ impl Session {
             audio: Audio::new(&chart, soundfont, settings.volume, lead_in.duration())?,
             lead_in,
             autoplay: autoplay.then(|| autoplay_inputs(&chart)),
-            lanes: vec![Lane::default(); chart.lane_count.into()],
-            keys: vec![false; chart.lane_count.into()],
+            lanes: vec![LaneState::default(); chart.lane_count.into()],
             judged: None,
             combo_broken: None,
             settings,
@@ -153,8 +146,7 @@ impl Session {
     pub fn restart(&mut self) {
         self.player = Player::new(&self.chart);
         self.autoplay = self.is_autoplay().then(|| autoplay_inputs(&self.chart));
-        self.lanes.fill(Lane::default());
-        self.keys.fill(false);
+        self.lanes.fill(LaneState::default());
         self.judged = None;
         self.combo_broken = None;
         self.lead_in = LeadIn::RESTART;
@@ -192,6 +184,7 @@ impl Session {
         self.audio.set_volume(self.settings.volume);
     }
 
+    /// What there is to see at `at`. Whatever is shorter than a frame is part of the next one only.
     pub fn frame(&mut self, at: Instant) -> Frame {
         let time = self.audio.time_at(at);
         while let Some(input) = self.autoplay.as_mut().and_then(|inputs| inputs.next_if(|input| input.time <= time)) {
@@ -200,15 +193,10 @@ impl Session {
         self.player.advance(time);
         self.handle_events(time);
 
-        let lanes = self.lanes.clone();
-        for (lane, &is_down) in self.lanes.iter_mut().zip(&self.keys) {
-            lane.is_lit = is_down;
-        }
-
         Frame {
             time,
             countdown: self.lead_in.count(time),
-            lanes,
+            lanes: self.lanes.iter_mut().map(LaneState::next_frame).collect(),
             note_states: self.player.note_states().to_vec(),
             judged: self.judged,
             combo_broken: self.combo_broken,
@@ -220,9 +208,11 @@ impl Session {
     }
 
     fn play(&mut self, input: LaneInput) {
-        let is_down = input.kind == InputKind::Press;
-        self.keys[usize::from(input.lane)] = is_down;
-        self.lanes[usize::from(input.lane)].is_lit |= is_down;
+        let lane = &mut self.lanes[usize::from(input.lane)];
+        match input.kind {
+            InputKind::Press => lane.press(),
+            InputKind::Release => lane.release(),
+        }
 
         self.player.input(input);
         self.handle_events(input.time);
@@ -232,9 +222,9 @@ impl Session {
         for event in self.player.drain_events() {
             match event {
                 Event::Judged { note, judgment, offset } => {
-                    let judged = Some(Judged { judgment, offset, time });
-                    self.lanes[usize::from(self.chart.notes[note].lane)].judged = judged;
-                    self.judged = judged;
+                    let judged = Judged { judgment, offset, time };
+                    self.lanes[usize::from(self.chart.notes[note].lane)].judge(judged);
+                    self.judged = Some(judged);
                     if judgment.breaks_combo() {
                         self.combo_broken = Some(time);
                     }

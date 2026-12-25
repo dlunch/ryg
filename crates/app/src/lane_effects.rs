@@ -17,7 +17,7 @@ use crate::{
     playfield::{BURST_LAYER, FallingNote, JUDGMENT_LINE, LANE_GAP, LANES_BOTTOM, LIGHT_LAYER, NOTE_COLORS, judgment_color, lane_width, lane_x},
 };
 
-/// Seconds the burst of a hit lasts.
+/// Seconds in which the burst of a hit fades. That of a key ends earlier when the key goes up.
 const BURST_DURATION: f64 = 0.25;
 /// Seconds a miss is shown, longer than a burst as it does not catch the eye by itself.
 const MISS_DURATION: f64 = 0.4;
