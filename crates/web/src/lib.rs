@@ -118,7 +118,7 @@ async fn prepare(page: &Page) -> anyhow::Result<App> {
     let index = element::<HtmlSelectElement>("chart").selected_index() as usize;
     let chart = page.charts.borrow()[index].clone();
     let soundfont = match element::<HtmlInputElement>("soundfont").files().and_then(|files| files.get(0)) {
-        Some(file) => Some(files::read(&file).await?),
+        Some(file) => Some(files::read(&file).await?.into()),
         None => None,
     };
     let options = ryg_app::Options {

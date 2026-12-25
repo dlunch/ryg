@@ -15,18 +15,20 @@ A file can contain several charts, such as the difficulties of a song. No charts
 
 ## Desktop
 
-On Linux, building needs the development files of ALSA (`libasound2-dev` on Ubuntu).
+On Linux, building needs the development files of ALSA and Fontconfig (`libasound2-dev` and `libfontconfig-dev` on Ubuntu).
 The sound goes to the PulseAudio server, which PipeWire provides too (`pipewire-pulse`), or straight to ALSA where none is running.
 
 ```sh
-cargo run --release -p ryg-cli -- song.bms
+cargo run --release -p ryg-cli -- ~/songs /mnt/more-songs   # choose from everything in these folders
+cargo run --release -p ryg-cli -- song.bms                  # play this file at once
 ```
 
-This lists the charts in the file and plays the first one.
+The list fills while the folders are searched, and can be used meanwhile. Files that cannot be read are left out and named in the log. Titles
+are shown with the fonts of the system; characters that none of them has appear as boxes.
 
 | Option | |
 | --- | --- |
-| `--chart <index>` | Play another chart of the list |
+| `--chart <index>` | With a single file: play another of its charts than the first. They are printed with their indices |
 | `--autoplay` | Let the game play by itself |
 | `--speed <multiplier>` | Scroll speed from 0.25 to 10, 1 by default |
 | `--volume <0 to 1>` | Master volume, 1 by default |
@@ -59,7 +61,13 @@ links out of a picked folder.
 | 12 | `A` `Z` `S` `X` `D` `C` `,` `L` `.` `;` `/` `'` |
 | 16 | `A` `Z` `S` `X` `D` `C` `F` `V` `M` `K` `,` `L` `.` `;` `/` `'` |
 
-These are positions on a US keyboard, whatever layout is in use. `Esc` ends the song.
+These are positions on a US keyboard, whatever layout is in use. `Esc` leaves the song.
+
+| In the song list | |
+| --- | --- |
+| `Up` `Down` `PageUp` `PageDown` `Home` `End` | Move the selection |
+| `Enter` | Play |
+| `Esc` | Quit |
 
 | During a song | |
 | --- | --- |

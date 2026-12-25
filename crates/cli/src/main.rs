@@ -1,27 +1,35 @@
 use std::{
-    fs,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
     process::Termination,
+    sync::mpsc::{self, Receiver},
+    thread,
 };
 
 use anyhow::{Context, bail};
 use clap::Parser;
 use futures_util::{StreamExt, TryStreamExt, stream};
-use ryg_chart::Chart;
-use tokio::runtime;
+use ryg_app::{Library, ListedChart};
+use ryg_chart::{Chart, ChartInfo};
+use tokio::{
+    runtime::{self, Runtime},
+    task::spawn_blocking,
+};
 
 /// How many files are read at the same time. On a network drive, more made no difference.
 const CONCURRENT_READS: usize = 8;
 
-/// Plays a rhythm game chart with the keyboard.
+/// Plays rhythm game charts with the keyboard.
 #[derive(Parser)]
 struct Args {
-    /// Chart file to play
-    file: PathBuf,
-    /// Which of the charts in the file to play, by its listed index
-    #[arg(long, default_value_t = 0)]
-    chart: usize,
-    /// Let the game play the chart by itself
+    /// Folders to choose songs from, or a single chart file to play at once
+    #[arg(required = true)]
+    paths: Vec<PathBuf>,
+    /// Which of the charts in a single chart file to play, by its listed index [default: 0]
+    #[arg(long)]
+    chart: Option<usize>,
+    /// Let the game play by itself
     #[arg(long)]
     autoplay: bool,
     /// Scroll speed multiplier
@@ -36,6 +44,12 @@ struct Args {
 }
 
 fn main() -> anyhow::Result<impl Termination> {
+    // By default glibc soon keeps the memory of decoded sounds for itself when a song ends, some hundred megabytes of it after a few songs.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: nothing else runs yet that could allocate at the same time.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
     ryg_app::init_logging();
 
     let args = Args::parse();
@@ -45,17 +59,6 @@ fn main() -> anyhow::Result<impl Termination> {
     if !ryg_app::SPEEDS.contains(&args.speed) {
         bail!("--speed must be between {} and {}", ryg_app::SPEEDS.start(), ryg_app::SPEEDS.end());
     }
-
-    // winit takes the main thread later on, so the runtime only lives as long as there are files to read.
-    let mut charts = runtime::Builder::new_current_thread().build()?.block_on(load_charts(&args.file))?;
-
-    for (index, chart) in charts.iter().enumerate() {
-        println!("{index}: {chart} {} lanes, {} notes", chart.lane_count, chart.notes.len());
-    }
-    if args.chart >= charts.len() {
-        bail!("--chart {} is out of range: the file has {} chart(s)", args.chart, charts.len());
-    }
-    let chart = charts.swap_remove(args.chart);
 
     let soundfont = args
         .soundfont
@@ -67,17 +70,102 @@ fn main() -> anyhow::Result<impl Termination> {
             speed: args.speed,
             volume: args.volume,
         },
-        soundfont,
+        soundfont: soundfont.map(Into::into),
     };
 
-    Ok(ryg_app::run(chart, options)?)
+    if let [file] = args.paths.as_slice()
+        && !file.is_dir()
+    {
+        let mut charts = file_runtime()?.block_on(load_charts(file))?;
+        for (index, chart) in charts.iter().enumerate() {
+            println!("{index}: {chart} {} lanes, {} notes", chart.lane_count, chart.notes.len());
+        }
+        let index = args.chart.unwrap_or(0);
+        if index >= charts.len() {
+            bail!("--chart {index} is out of range: the file has {} chart(s)", charts.len());
+        }
+
+        return Ok(ryg_app::run(charts.swap_remove(index), &options)?);
+    }
+
+    if args.chart.is_some() {
+        bail!("--chart needs a single chart file");
+    }
+    if let Some(path) = args.paths.iter().find(|path| !path.exists()) {
+        bail!("{} does not exist", path.display());
+    }
+    let library = Library {
+        charts: find_charts(args.paths)?,
+        load: load_chart,
+    };
+
+    Ok(ryg_app::run_list(library, options)?)
+}
+
+/// For reading files only. winit takes the main thread, so it must not be kept there.
+fn file_runtime() -> io::Result<Runtime> {
+    runtime::Builder::new_current_thread().build()
+}
+
+/// Scans the files in and below `paths` on a thread of its own.
+fn find_charts(paths: Vec<PathBuf>) -> io::Result<Receiver<ListedChart>> {
+    let (sender, charts) = mpsc::channel();
+    let runtime = file_runtime()?;
+    thread::spawn(move || {
+        let files = paths.iter().flat_map(|path| ryg_loader::find_chart_files(path));
+        let scans = stream::iter(files).map(async |file| {
+            let file = file?;
+            let infos = spawn_blocking({
+                let file = file.clone();
+                move || scan(&file)
+            });
+            let infos = infos.await?.with_context(|| format!("{} is left out", file.display()))?;
+            anyhow::Ok((file, infos))
+        });
+        runtime.block_on(scans.buffer_unordered(CONCURRENT_READS).for_each(async |result| match result {
+            Ok((file, infos)) => {
+                for (index, info) in infos.into_iter().enumerate() {
+                    // Fails when the game has ended, and with it soon this thread.
+                    let _ = sender.send(ListedChart {
+                        file: file.clone(),
+                        index,
+                        info,
+                    });
+                }
+            }
+            Err(error) => tracing::warn!("{error:#}"),
+        }));
+    });
+
+    Ok(charts)
+}
+
+fn scan(file: &Path) -> anyhow::Result<Vec<ChartInfo>> {
+    let (file_name, directory) = split(file)?;
+    let needed = ryg_loader::files_to_scan(&file_name, |name| find_file(&directory, name))?;
+    let files = needed.into_iter().map(|(name, path)| Ok((name, File::open(path)?)));
+
+    Ok(ryg_loader::scan(&file_name, File::open(file)?, files.collect::<io::Result<_>>()?)?)
+}
+
+fn load_chart(file: &Path, index: usize) -> anyhow::Result<Chart> {
+    let charts = file_runtime()?.block_on(load_charts(file))?;
+
+    charts.into_iter().nth(index).context("the file has changed since it was scanned")
+}
+
+/// The name of a chart file, and the directory of the files it needs.
+fn split(file: &Path) -> anyhow::Result<(String, PathBuf)> {
+    let file_name = file.file_name().context("chart path has no file name")?.to_string_lossy().into_owned();
+    // `join` keeps this a valid path for a bare file name, whose parent is empty.
+    let directory = Path::new(".").join(file.parent().context("chart path has no directory")?);
+
+    Ok((file_name, directory))
 }
 
 async fn load_charts(file: &Path) -> anyhow::Result<Vec<Chart>> {
     let data = tokio::fs::read(file).await.with_context(|| format!("cannot read {}", file.display()))?;
-    let file_name = file.file_name().context("chart path has no file name")?.to_string_lossy();
-    // `join` keeps this a valid path for a bare file name, whose parent is empty.
-    let directory = Path::new(".").join(file.parent().context("chart path has no directory")?);
+    let (file_name, directory) = split(file)?;
 
     let needed = ryg_loader::files_to_load(&file_name, &data, |name| find_file(&directory, name))?;
     let reads = stream::iter(needed).map(async |(name, path)| {

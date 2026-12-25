@@ -1,49 +1,48 @@
 //! The keyboard in a browser. A page has one thread, so a slow frame holds up its events, but they tell when they happened, and
 //! keys are judged by that.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use bevy::{prelude::*, window::RawHandleWrapper, winit::WINIT_WINDOWS};
 use ryg_player::InputKind;
-use ryg_session::Session;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Event, HtmlCanvasElement, KeyboardEvent};
 use web_time::Instant;
 use winit::platform::web::WindowExtWebSys;
 
-use crate::key_bindings::{self, Key};
+use crate::{Stage, key_bindings};
 
 /// Listens to the canvas of the window as soon as there is one.
-pub fn listen_to_window(session: Arc<Mutex<Session>>, keys: &'static [Key]) -> impl Fn(On<Add<RawHandleWrapper>>) {
+pub fn listen_to_window(stage: Stage) -> impl Fn(On<Add<RawHandleWrapper>>) {
     move |window| {
         let canvas = WINIT_WINDOWS.with_borrow(|windows| windows.get_window(window.entity)?.canvas());
-        listen(&canvas.expect("the window has just got its canvas"), &session, keys);
+        listen(&canvas.expect("the window has just got its canvas"), &stage);
     }
 }
 
-fn listen(canvas: &HtmlCanvasElement, session: &Arc<Mutex<Session>>, keys: &'static [Key]) {
+fn listen(canvas: &HtmlCanvasElement, stage: &Stage) {
     // The browser keeps the listener for as long as it likes after the canvas is gone, which must not keep the sound going.
-    let session = Arc::downgrade(session);
+    let stage = Arc::downgrade(stage);
     let listener = Closure::<dyn Fn(Event)>::new(move |event: Event| {
         let at = time_of(&event);
-        let Some(session) = session.upgrade() else {
+        let Some(stage) = stage.upgrade() else {
             return;
         };
-        let mut session = session.lock().expect("a panic ends the game");
+        let mut stage = stage.lock().expect("a panic ends the game");
+        let Some(game) = &mut *stage else {
+            return;
+        };
         let kind = match event.type_().as_str() {
             "keydown" => InputKind::Press,
             "keyup" => InputKind::Release,
             // The canvas is not told about keys released while it has no focus.
-            _ => return session.release_all(at),
+            _ => return game.session.release_all(at),
         };
         let event = event.unchecked_into::<KeyboardEvent>();
         if event.repeat() {
             return;
         }
-        key_bindings::handle_key(&mut session, keys, &event.code(), kind, at);
+        key_bindings::handle_key(game, &event.code(), kind, at);
     })
     .into_js_value();
 

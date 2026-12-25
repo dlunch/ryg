@@ -20,7 +20,6 @@ use bevy::{
 };
 use ryg_chart::Chart;
 use ryg_player::InputKind;
-use ryg_session::Session;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -33,8 +32,8 @@ use winit::{
 #[cfg(target_os = "macos")]
 use crate::main_thread::MainThreadTasks;
 use crate::{
-    Error, Game, Options, WINDOW_SIZE,
-    key_bindings::{self, Key},
+    Error, Game, Options, Stage, WINDOW_SIZE, key_bindings,
+    song_list::{self, Library, ListInput, SongList},
 };
 
 /// Time between frames while the window is hidden. Drawing then may not wait for the display, and would keep a core busy.
@@ -60,6 +59,8 @@ impl Drop for RendererEnd {
 
 /// What the renderer has to know about the window.
 enum WindowChange {
+    /// A key was pressed while there was no song.
+    ListInput(ListInput),
     /// Of size 0 while minimized on Windows.
     Resolution(WindowResolution),
     Occluded(bool),
@@ -86,10 +87,12 @@ impl Renderer {
 struct WindowChanges(SyncCell<Receiver<WindowChange>>);
 
 struct EventHandler {
+    title: String,
+    stage: Stage,
+    /// Whether the player gets to a song list by leaving a song.
+    has_list: bool,
     /// Taken when the window opens.
-    game: Option<Game>,
-    session: Arc<Mutex<Session>>,
-    keys: &'static [Key],
+    list: Option<SongList>,
     proxy: EventLoopProxy<Wake>,
     #[cfg(target_os = "macos")]
     tasks: MainThreadTasks,
@@ -97,13 +100,27 @@ struct EventHandler {
 }
 
 /// Plays `chart` in a window until the user leaves.
-pub fn run(chart: Chart, options: Options) -> Result<AppExit, Error> {
+pub fn run(chart: Chart, options: &Options) -> Result<AppExit, Error> {
     let game = Game::new(chart, options)?;
+
+    open_window(game.session.chart().to_string(), Arc::new(Mutex::new(Some(game))), None)
+}
+
+/// Lets the user play the charts of `library` in a window, one after another, until they leave the list.
+pub fn run_list(library: Library, options: Options) -> Result<AppExit, Error> {
+    let stage = Stage::default();
+    let list = SongList::new(library, options, stage.clone());
+
+    open_window("ryg".into(), stage, Some(list))
+}
+
+fn open_window(title: String, stage: Stage, list: Option<SongList>) -> Result<AppExit, Error> {
     let event_loop = EventLoop::with_user_event().build()?;
     let mut handler = EventHandler {
-        session: game.session.clone(),
-        keys: game.song.keys,
-        game: Some(game),
+        title,
+        stage,
+        has_list: list.is_some(),
+        list,
         proxy: event_loop.create_proxy(),
         #[cfg(target_os = "macos")]
         tasks: MainThreadTasks::new(event_loop.create_proxy()),
@@ -123,10 +140,10 @@ pub fn run(chart: Chart, options: Options) -> Result<AppExit, Error> {
 
 impl ApplicationHandler<Wake> for EventHandler {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(game) = self.game.take() else {
+        if self.renderer.is_some() {
             return;
-        };
-        let renderer = self.open(event_loop, game);
+        }
+        let renderer = self.open(event_loop);
         if renderer.is_err() {
             event_loop.exit();
         }
@@ -145,25 +162,47 @@ impl ApplicationHandler<Wake> for EventHandler {
                     KeyEvent {
                         physical_key: PhysicalKey::Code(code),
                         state,
-                        repeat: false,
+                        repeat,
                         ..
                     },
                 is_synthetic: false,
                 ..
             } => {
                 if code == KeyCode::Escape {
-                    renderer.changes = None;
+                    if state == ElementState::Released || repeat {
+                        return;
+                    }
+                    // Ends the sound outside of the lock.
+                    let game = self.stage.lock().expect("a panic ends the game").take();
+                    if game.is_none() || !self.has_list {
+                        renderer.changes = None;
+                    }
+                    return;
+                }
+                let mut stage = self.stage.lock().expect("a panic ends the game");
+                let Some(game) = &mut *stage else {
+                    if state == ElementState::Pressed
+                        && let Some(input) = key_bindings::for_list(&code, repeat)
+                    {
+                        renderer.tell(WindowChange::ListInput(input));
+                    }
+                    return;
+                };
+                if repeat {
                     return;
                 }
                 let kind = match state {
                     ElementState::Pressed => InputKind::Press,
                     ElementState::Released => InputKind::Release,
                 };
-                let mut session = self.session.lock().expect("a panic ends the game");
-                key_bindings::handle_key(&mut session, self.keys, &code, kind, now);
+                key_bindings::handle_key(game, &code, kind, now);
             }
             // The window is not told about keys released while it has no focus.
-            WindowEvent::Focused(false) => self.session.lock().expect("a panic ends the game").release_all(now),
+            WindowEvent::Focused(false) => {
+                if let Some(game) = &mut *self.stage.lock().expect("a panic ends the game") {
+                    game.session.release_all(now);
+                }
+            }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 renderer.tell(WindowChange::Resolution(resolution(&renderer.window)));
             }
@@ -183,9 +222,9 @@ impl ApplicationHandler<Wake> for EventHandler {
 }
 
 impl EventHandler {
-    fn open(&self, event_loop: &ActiveEventLoop, game: Game) -> Result<Renderer, Error> {
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Renderer, Error> {
         let attributes = winit::window::Window::default_attributes()
-            .with_title(game.song.chart.to_string())
+            .with_title(&self.title)
             .with_inner_size(LogicalSize::new(WINDOW_SIZE.x, WINDOW_SIZE.y));
         let window = WindowWrapper::new(event_loop.create_window(attributes)?);
         // Taken here, as some systems give it out on the main thread only.
@@ -197,6 +236,8 @@ impl EventHandler {
         let (sender, changes) = mpsc::channel();
         let resolution = resolution(&window);
         let end = RendererEnd(self.proxy.clone());
+        let stage = self.stage.clone();
+        let list = self.list.take();
         #[cfg(target_os = "macos")]
         let executor = self.tasks.executor();
         let thread = thread::Builder::new()
@@ -211,8 +252,12 @@ impl EventHandler {
                     })
                     .disable::<PipelinedRenderingPlugin>()
                     .add(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
-                let mut app = game.app(plugins);
-                app.insert_resource(WindowChanges(SyncCell::new(changes)))
+                let mut app = crate::draw(stage, plugins);
+                if let Some(list) = list {
+                    song_list::add_to(&mut app, list);
+                }
+                app.add_message::<ListInput>()
+                    .insert_resource(WindowChanges(SyncCell::new(changes)))
                     .add_systems(First, follow_window);
                 app.world_mut().spawn((Window { resolution, ..default() }, PrimaryWindow, handle));
                 #[cfg(target_os = "macos")]
@@ -243,6 +288,7 @@ fn follow_window(
     mut is_occluded: Local<bool>,
     window: Single<(Entity, &mut Window)>,
     mut resized: MessageWriter<WindowResized>,
+    mut list_inputs: MessageWriter<ListInput>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let (entity, mut window) = window.into_inner();
@@ -250,6 +296,9 @@ fn follow_window(
     let mut wait = if is_hidden { HIDDEN_FRAME_TIME } else { Duration::ZERO };
     loop {
         match changes.0.get().recv_timeout(mem::take(&mut wait)) {
+            Ok(WindowChange::ListInput(input)) => {
+                list_inputs.write(input);
+            }
             Ok(WindowChange::Occluded(value)) => *is_occluded = value,
             Ok(WindowChange::Resolution(resolution)) => {
                 window.resolution = resolution;

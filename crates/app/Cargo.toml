@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
 bevy = { workspace = true }
 thiserror = { workspace = true }
 web-time = { workspace = true }
@@ -14,6 +15,9 @@ ryg-audio = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-player = { workspace = true }
 ryg-session = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { workspace = true, features = ["system_font_discovery"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = { workspace = true }

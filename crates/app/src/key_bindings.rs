@@ -1,6 +1,10 @@
 use ryg_player::InputKind;
-use ryg_session::{Session, Step};
+use ryg_session::Step;
 use web_time::Instant;
+
+use crate::Game;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::song_list::ListInput;
 
 /// What an event calls a physical key.
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,9 +88,27 @@ pub fn for_lane_count(lane_count: u8) -> Option<&'static [Key]> {
     })
 }
 
+/// What `code` does in the song list. `is_repeat` tells that the key has been held down for a while.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn for_list(code: &Code, is_repeat: bool) -> Option<ListInput> {
+    use winit::keyboard::KeyCode;
+
+    Some(match code {
+        KeyCode::ArrowUp => ListInput::Up,
+        KeyCode::ArrowDown => ListInput::Down,
+        KeyCode::PageUp => ListInput::PageUp,
+        KeyCode::PageDown => ListInput::PageDown,
+        KeyCode::Home => ListInput::First,
+        KeyCode::End => ListInput::Last,
+        KeyCode::Enter | KeyCode::NumpadEnter if !is_repeat => ListInput::Play,
+        _ => return None,
+    })
+}
+
 /// Passes a key that went down or up at `at` on to the session.
-pub fn handle_key(session: &mut Session, lane_keys: &[Key], code: &Code, kind: InputKind, at: Instant) {
-    if let Some(lane) = lane_keys.iter().position(|key| key.code == code) {
+pub fn handle_key(game: &mut Game, code: &Code, kind: InputKind, at: Instant) {
+    let Game { session, keys } = game;
+    if let Some(lane) = keys.iter().position(|key| key.code == code) {
         session.input(lane as u8, kind, at);
         return;
     }
