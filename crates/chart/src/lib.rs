@@ -1,0 +1,72 @@
+//! Format-independent chart model: every format parser produces it and the player consumes it.
+
+mod timing;
+
+use std::{collections::HashMap, sync::Arc};
+
+pub use midly::{
+    MidiMessage,
+    num::{u4, u7},
+};
+
+pub use self::timing::{Beat, Timing};
+
+pub struct Chart {
+    pub title: String,
+    pub artist: String,
+    /// Distinguishes this chart from the others loaded from the same file, e.g. a difficulty name.
+    pub name: String,
+    /// Number of playable lanes; `Note::lane` is below this.
+    pub lane_count: u8,
+    pub timing: Timing,
+    /// Sorted by `beat`. Notes of a lane do not overlap.
+    pub notes: Vec<Note>,
+    /// Sorted by `beat`.
+    pub bgm: Vec<BgmEvent>,
+    /// Measure boundaries, sorted.
+    pub bar_lines: Vec<Beat>,
+    /// Audio file contents (wav, ogg, mp3, ...) by id; the container is detected from the bytes.
+    pub samples: HashMap<SampleId, Arc<[u8]>>,
+}
+
+/// A sample is a single voice: playing it again cuts off what is left of the previous play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SampleId(pub u32);
+
+/// A note the player has to hit.
+pub struct Note {
+    pub lane: u8,
+    pub beat: Beat,
+    /// Where a hold note is released; `None` for a tap.
+    pub hold_end: Option<Beat>,
+    /// Played when the note is hit.
+    pub sound: Option<Sound>,
+}
+
+/// Something that happens by itself when the song reaches `beat`.
+pub struct BgmEvent {
+    pub beat: Beat,
+    pub action: BgmAction,
+}
+
+pub enum BgmAction {
+    Play(Sound),
+    /// Channel state change (program, controller, pitch bend, ...) for the MIDI synthesizer.
+    Midi {
+        channel: u4,
+        message: MidiMessage,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub enum Sound {
+    Sample {
+        id: SampleId,
+        /// Linear gain, 0.0 to 1.0.
+        volume: f32,
+        /// -1.0 is left, 1.0 is right.
+        pan: f32,
+    },
+    /// A MIDI note-on followed by its note-off `length` later.
+    MidiNote { channel: u4, key: u7, velocity: u7, length: Beat },
+}

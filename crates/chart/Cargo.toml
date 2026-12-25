@@ -1,0 +1,8 @@
+[package]
+name = "ryg-chart"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+midly = { workspace = true }
