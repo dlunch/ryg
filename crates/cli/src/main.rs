@@ -24,7 +24,7 @@ struct Args {
     /// Master volume, 0 to 1
     #[arg(long, default_value_t = 1.0)]
     volume: f32,
-    /// SoundFont (.sf2) file, needed by charts that use MIDI sounds
+    /// SoundFont (.sf2) file to play MIDI sounds with instead of the built-in one
     #[arg(long)]
     soundfont: Option<PathBuf>,
 }

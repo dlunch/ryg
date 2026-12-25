@@ -77,7 +77,8 @@ pub struct Frame {
 }
 
 impl Session {
-    /// Prepares the sound of `chart`, silent until `start`. `soundfont` is the contents of an .sf2 file.
+    /// Prepares the sound of `chart`, silent until `start`. `soundfont` is the contents of an .sf2 file to use
+    /// instead of the built-in one.
     pub fn new(chart: Chart, soundfont: Option<&[u8]>, settings: Settings, autoplay: bool) -> Result<Self, ryg_audio::Error> {
         let chart = if autoplay { with_automatic_sounds(chart) } else { chart };
 

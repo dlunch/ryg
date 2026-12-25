@@ -34,14 +34,15 @@ const PULSEAUDIO_BUFFER_SIZE: u32 = 256;
 /// Time in which the clock closes most of its distance to the position the device reports.
 const CLOCK_SETTLING: Duration = Duration::from_millis(500);
 
+/// Plays the MIDI notes unless another SoundFont is given. Its origin and licence are in the file next to it.
+const SOUNDFONT: &[u8] = include_bytes!("../assets/1mgm.sf2");
+
 /// Level of a sample at full volume. Charts stack many samples mastered at full scale, which would distort when added up;
 /// the synthesizer leaves the same headroom by default.
 const SAMPLE_LEVEL: f32 = 0.5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("the chart plays MIDI notes, which need a SoundFont (.sf2)")]
-    SoundFontRequired,
     #[error("cannot load the SoundFont: {0}")]
     SoundFont(#[from] rustysynth::SoundFontError),
     #[error("cannot start the MIDI synthesizer: {0}")]
@@ -82,21 +83,9 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Prepares the output, silent until `start`. `soundfont` is the contents of an .sf2 file, `lead_in` the time between the
-    /// start of the output and the start of the chart.
+    /// Prepares the output, silent until `start`. `soundfont` is the contents of an .sf2 file to use instead of the built-in one,
+    /// `lead_in` the time between the start of the output and the start of the chart.
     pub fn new(chart: &Chart, soundfont: Option<&[u8]>, volume: f32, lead_in: Duration) -> Result<Self, Error> {
-        let mut sounds = chart
-            .notes
-            .iter()
-            .filter_map(|note| note.sound)
-            .chain(chart.bgm.iter().filter_map(|event| match event.action {
-                BgmAction::Play(sound) => Some(sound),
-                BgmAction::Midi { .. } => None,
-            }));
-        if soundfont.is_none() && sounds.any(|sound| matches!(sound, Sound::MidiNote { .. })) {
-            return Err(Error::SoundFontRequired);
-        }
-
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or(Error::NoDevice)?;
         let supported = device.default_output_config()?;
@@ -115,7 +104,7 @@ impl Audio {
             },
         };
 
-        let synthesizer = soundfont.map(|soundfont| synthesizer(soundfont, sample_rate)).transpose()?;
+        let synthesizer = synthesizer(soundfont.unwrap_or(SOUNDFONT), sample_rate)?;
         let mut mixer = Mixer::new(decode_samples(chart, sample_rate), synthesizer, volume);
         for (frame, action) in bgm(chart, lead_in, sample_rate) {
             mixer.schedule(frame, action);

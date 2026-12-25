@@ -8,10 +8,10 @@ A falling-note rhythm game for the keyboard. It plays existing charts, as a desk
 | --- | --- | --- |
 | BMS | `.bms`, `.bme`, `.bml`, `.pms` | The sound files the chart names (`.wav`, `.ogg`, `.mp3`, `.flac`) |
 | O2Jam | `.ojn` | The `.ojm` of the song |
-| VOS | `.vos` | None, but a SoundFont (`.sf2`) has to be given to play its MIDI sounds |
+| VOS | `.vos` | None |
 | DJMax Trilogy | `.pak` | The patches of the song (`<song>_0001.pak`, ...) |
 
-A file can contain several charts, such as the difficulties of a song. No charts, sounds or SoundFont come with the game.
+A file can contain several charts, such as the difficulties of a song. No charts or samples come with the game.
 
 ## Desktop
 
@@ -30,7 +30,7 @@ This lists the charts in the file and plays the first one.
 | `--autoplay` | Let the game play by itself |
 | `--speed <multiplier>` | Scroll speed from 0.25 to 10, 1 by default |
 | `--volume <0 to 1>` | Master volume, 1 by default |
-| `--soundfont <file>` | SoundFont for `.vos` |
+| `--soundfont <file>` | SoundFont (`.sf2`) to play `.vos` with instead of the built-in one |
 
 ## Web browser
 
@@ -65,3 +65,9 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` ends the 
 | --- | --- |
 | `Up` `Down` | Faster or slower scrolling, by 0.25 from 0.25 to 10 |
 | `R` | Start the song over, also from the result screen |
+
+## Credits
+
+The built-in SoundFont is [1mgm.sf2](https://musical-artifacts.com/artifacts/6620), copyright E-mu Systems, Inc., 1993, under the
+[Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/) licence. It is included unchanged. The rest of ryg is under
+the [MIT licence](LICENSE).

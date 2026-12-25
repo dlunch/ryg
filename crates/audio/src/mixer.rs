@@ -85,7 +85,7 @@ pub struct Mixer {
     samples: HashMap<SampleId, Box<[Frame]>>,
     /// The sounding ones, at most one of each id.
     voices: Vec<Voice>,
-    synthesizer: Option<Synthesizer>,
+    synthesizer: Synthesizer,
     /// The note each sounding key was last started by. As with voices, a key played again belongs to the new note, whose
     /// predecessor's scheduled end no longer applies.
     sounding: HashMap<(u4, u7), u64>,
@@ -95,7 +95,7 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    pub fn new(samples: HashMap<SampleId, Box<[Frame]>>, synthesizer: Option<Synthesizer>, volume: f32) -> Self {
+    pub fn new(samples: HashMap<SampleId, Box<[Frame]>>, synthesizer: Synthesizer, volume: f32) -> Self {
         Self {
             frame: 0,
             volume,
@@ -119,9 +119,7 @@ impl Mixer {
         self.voices.clear();
         self.queue.clear();
         self.sounding.clear();
-        if let Some(synthesizer) = &mut self.synthesizer {
-            synthesizer.reset();
-        }
+        self.synthesizer.reset();
     }
 
     /// Whether everything scheduled has happened and every voice has ended.
@@ -200,14 +198,11 @@ impl Mixer {
     }
 
     fn render_block(&mut self, block: &mut [Frame]) {
-        block.fill([0.0; 2]);
-        if let Some(synthesizer) = &mut self.synthesizer {
-            let mut left = [0.0; BLOCK_SIZE];
-            let mut right = [0.0; BLOCK_SIZE];
-            synthesizer.render(&mut left[..block.len()], &mut right[..block.len()]);
-            for (out, (left, right)) in block.iter_mut().zip(left.into_iter().zip(right)) {
-                *out = [left, right];
-            }
+        let mut left = [0.0; BLOCK_SIZE];
+        let mut right = [0.0; BLOCK_SIZE];
+        self.synthesizer.render(&mut left[..block.len()], &mut right[..block.len()]);
+        for (out, (left, right)) in block.iter_mut().zip(left.into_iter().zip(right)) {
+            *out = [left, right];
         }
         self.voices.retain_mut(|voice| {
             let rest = &self.samples[&voice.sample][voice.position..];
@@ -224,16 +219,13 @@ impl Mixer {
     }
 
     fn send(&mut self, channel: u4, message: MidiMessage) {
-        let Some(synthesizer) = &mut self.synthesizer else {
-            return;
-        };
         let mut bytes = [0; 3];
         LiveEvent::Midi { channel, message }
             .write(&mut Cursor::new(&mut bytes))
             .expect("a channel message has at most three bytes");
         let [status, data1, data2] = bytes.map(i32::from);
 
-        synthesizer.process_midi_message(status & 0x0f, status & 0xf0, data1, data2);
+        self.synthesizer.process_midi_message(status & 0x0f, status & 0xf0, data1, data2);
     }
 }
 
@@ -248,7 +240,7 @@ mod tests {
 
     fn mixer() -> Mixer {
         let samples = HashMap::from([(IMPULSE, Box::from([[1.0; 2]])), (STEADY, Box::from([[0.25; 2]; 1000]))]);
-        Mixer::new(samples, None, 1.0)
+        Mixer::new(samples, crate::synthesizer(crate::SOUNDFONT, 48000).unwrap(), 1.0)
     }
 
     fn play(id: SampleId, voice: VoiceId) -> Action {
@@ -322,6 +314,22 @@ mod tests {
         let out = render(&mut mixer, 1000, 256);
         assert_eq!(out.iter().position(|frame| *frame != [0.0; 2]), Some(700));
         assert!(mixer.is_idle());
+    }
+
+    #[test]
+    fn midi_note_sounds_until_it_is_reset() {
+        let mut mixer = mixer();
+        mixer.perform(Action::PlayNote {
+            channel: u4::default(),
+            key: u7::from(60),
+            velocity: u7::from(100),
+            length: 48000,
+        });
+        assert!(render(&mut mixer, 4800, 256).iter().any(|frame| frame[0].abs() > 0.01));
+
+        mixer.reset();
+
+        assert!(render(&mut mixer, 4800, 256).iter().all(|frame| *frame == [0.0; 2]));
     }
 
     #[test]

@@ -27,7 +27,7 @@ const WINDOW_SIZE: Vec2 = Vec2::new(600.0, 720.0);
 pub struct Options {
     pub autoplay: bool,
     pub settings: Settings,
-    /// SoundFont (.sf2) file contents, needed by charts with MIDI notes.
+    /// Contents of a SoundFont (.sf2) file to use instead of the built-in one.
     pub soundfont: Option<Vec<u8>>,
 }
 
