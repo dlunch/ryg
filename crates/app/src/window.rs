@@ -2,10 +2,10 @@
 //! the moment it arrives. The game is drawn on a thread of its own, which may wait for the display or fall behind.
 
 use std::{
-    panic,
+    mem, panic,
     sync::{
         Arc, Mutex,
-        mpsc::{self, Receiver, Sender, TryRecvError},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -37,6 +37,9 @@ use crate::{
     key_bindings::{self, Key},
 };
 
+/// Time between frames while the window is hidden. Drawing then may not wait for the display, and would keep a core busy.
+const HIDDEN_FRAME_TIME: Duration = Duration::from_millis(16);
+
 /// What other threads ask of the event loop.
 pub enum Wake {
     /// To run the tasks which bevy has for the main thread.
@@ -55,16 +58,32 @@ impl Drop for RendererEnd {
     }
 }
 
+/// What the renderer has to know about the window.
+enum WindowChange {
+    /// Of size 0 while minimized on Windows.
+    Resolution(WindowResolution),
+    Occluded(bool),
+}
+
 struct Renderer {
     window: WindowWrapper<winit::window::Window>,
-    /// Tells the size of the window. Closing the channel ends the renderer.
-    resolutions: Option<Sender<WindowResolution>>,
+    /// Closing the channel ends the renderer.
+    changes: Option<Sender<WindowChange>>,
     thread: JoinHandle<AppExit>,
 }
 
-/// The renderer's end of `Renderer::resolutions`.
+impl Renderer {
+    fn tell(&self, change: WindowChange) {
+        if let Some(changes) = &self.changes {
+            // Fails when the renderer has just ended.
+            let _ = changes.send(change);
+        }
+    }
+}
+
+/// The renderer's end of `Renderer::changes`.
 #[derive(Resource)]
-struct Resolutions(SyncCell<Receiver<WindowResolution>>);
+struct WindowChanges(SyncCell<Receiver<WindowChange>>);
 
 struct EventHandler {
     /// Taken when the window opens.
@@ -133,7 +152,7 @@ impl ApplicationHandler<Wake> for EventHandler {
                 ..
             } => {
                 if code == KeyCode::Escape {
-                    renderer.resolutions = None;
+                    renderer.changes = None;
                     return;
                 }
                 let kind = match state {
@@ -146,12 +165,10 @@ impl ApplicationHandler<Wake> for EventHandler {
             // The window is not told about keys released while it has no focus.
             WindowEvent::Focused(false) => self.session.lock().expect("a panic ends the game").release_all(now),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(resolutions) = &renderer.resolutions {
-                    // Fails when the renderer has just ended.
-                    let _ = resolutions.send(resolution(&renderer.window));
-                }
+                renderer.tell(WindowChange::Resolution(resolution(&renderer.window)));
             }
-            WindowEvent::CloseRequested => renderer.resolutions = None,
+            WindowEvent::Occluded(is_occluded) => renderer.tell(WindowChange::Occluded(is_occluded)),
+            WindowEvent::CloseRequested => renderer.changes = None,
             _ => {}
         }
     }
@@ -177,7 +194,7 @@ impl EventHandler {
         #[cfg(target_os = "linux")]
         give_own_x_connection(&mut handle);
 
-        let (sender, resolutions) = mpsc::channel();
+        let (sender, changes) = mpsc::channel();
         let resolution = resolution(&window);
         let end = RendererEnd(self.proxy.clone());
         #[cfg(target_os = "macos")]
@@ -195,7 +212,7 @@ impl EventHandler {
                     .disable::<PipelinedRenderingPlugin>()
                     .add(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
                 let mut app = game.app(plugins);
-                app.insert_resource(Resolutions(SyncCell::new(resolutions)))
+                app.insert_resource(WindowChanges(SyncCell::new(changes)))
                     .add_systems(First, follow_window);
                 app.world_mut().spawn((Window { resolution, ..default() }, PrimaryWindow, handle));
                 #[cfg(target_os = "macos")]
@@ -206,7 +223,7 @@ impl EventHandler {
 
         Ok(Renderer {
             window,
-            resolutions: Some(sender),
+            changes: Some(sender),
             thread,
         })
     }
@@ -220,17 +237,21 @@ fn resolution(window: &winit::window::Window) -> WindowResolution {
     resolution
 }
 
-/// Passes changes of the window on to bevy, and ends the game when the channel is closed.
+/// Passes changes of the window on to bevy, slows down while it is hidden, and ends the game when the channel is closed.
 fn follow_window(
-    mut resolutions: ResMut<Resolutions>,
+    mut changes: ResMut<WindowChanges>,
+    mut is_occluded: Local<bool>,
     window: Single<(Entity, &mut Window)>,
     mut resized: MessageWriter<WindowResized>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let (entity, mut window) = window.into_inner();
+    let is_hidden = *is_occluded || window.physical_width() == 0;
+    let mut wait = if is_hidden { HIDDEN_FRAME_TIME } else { Duration::ZERO };
     loop {
-        match resolutions.0.get().try_recv() {
-            Ok(resolution) => {
+        match changes.0.get().recv_timeout(mem::take(&mut wait)) {
+            Ok(WindowChange::Occluded(value)) => *is_occluded = value,
+            Ok(WindowChange::Resolution(resolution)) => {
                 window.resolution = resolution;
                 resized.write(WindowResized {
                     window: entity,
@@ -238,8 +259,8 @@ fn follow_window(
                     height: window.height(),
                 });
             }
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
+            Err(RecvTimeoutError::Timeout) => return,
+            Err(RecvTimeoutError::Disconnected) => {
                 exit.write(AppExit::Success);
                 return;
             }
