@@ -18,8 +18,8 @@ pub struct Chart {
     pub artist: String,
     /// Distinguishes this chart from the others of the song, e.g. a difficulty name.
     pub name: String,
-    /// How hard it is among the charts of the same song that are in other files. `None` if its place in the file tells.
-    pub level: Option<u32>,
+    /// `None` if its file does not tell.
+    pub level: Option<Level>,
     /// Number of playable lanes; `Note::lane` is below this.
     pub lane_count: u8,
     pub timing: Timing,
@@ -35,6 +35,17 @@ pub struct Chart {
     pub background: Option<Arc<Animation>>,
 }
 
+/// How hard a chart is for its maker. Each format has a scale of its own, so levels sort by format first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Mostly from 1 to 12.
+    Bms(u32),
+    /// Up to about 200.
+    O2jam(u16),
+    /// From 1 to 10.
+    Vos(u16),
+}
+
 /// What is shown of a chart before it is played.
 #[derive(Clone)]
 pub struct ChartInfo {
@@ -43,7 +54,7 @@ pub struct ChartInfo {
     /// `Chart::name`
     pub name: String,
     /// `Chart::level`
-    pub level: Option<u32>,
+    pub level: Option<Level>,
     pub lane_count: u8,
     /// `None` if only reading the whole chart would tell.
     pub note_count: Option<usize>,

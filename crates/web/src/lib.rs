@@ -77,10 +77,10 @@ fn start() {
     listen("clear", "click", &page, |page, _: Event| {
         // Its scan ends with the files that are being read.
         page.library.take().to_scan.take();
-        for id in ["folder", "files"] {
+        for id in ["folder", "files", "search"] {
             element::<HtmlInputElement>(id).set_value("");
         }
-        list::show(&page.library().songs.borrow());
+        list::change_order(&mut page.library().songs.borrow_mut());
         show_status("");
     });
     listen("form", "submit", &page, |page, event: Event| {
@@ -119,21 +119,52 @@ fn listen_to_list(page: &Rc<Page>) {
         if event.ctrl_key() || event.alt_key() || event.meta_key() {
             return;
         }
-        let Some(input) = ryg_app::for_list(&event.code(), event.repeat()) else {
+        if let Some(input) = ryg_app::for_list(&event.code(), event.repeat()) {
+            event.prevent_default();
+            list::select(&mut page.library().songs.borrow_mut(), input);
+            if matches!(input, ListInput::Play) {
+                spawn_local(play(page.clone()));
+            }
             return;
-        };
-        event.prevent_default();
-        list::select(&mut page.library().songs.borrow_mut(), input);
-        if matches!(input, ListInput::Play) {
-            spawn_local(play(page.clone()));
         }
+        if event.code() == "Escape" {
+            leave_search(page);
+        } else if event.code() == "Backspace" || event.key().chars().count() == 1 || event.key() == "Process" {
+            // Which then gets what is typed. "Process" stands for a key that an input method has taken.
+            element::<HtmlInputElement>("search").focus().expect("focusing does not throw");
+        }
+    });
+    listen("search", "input", page, |page, _: Event| {
+        let text = element::<HtmlInputElement>("search").value();
+        list::search(&mut page.library().songs.borrow_mut(), text);
+    });
+    listen("search", "keydown", page, |page, event: KeyboardEvent| {
+        // An input method has the same keys for its own list.
+        if event.is_composing() {
+            return;
+        }
+        if event.code() == "Escape" {
+            event.prevent_default();
+            leave_search(page);
+            return;
+        }
+        // The other keys of the list move in the text, and Enter submits the form.
+        if let Some(input @ (ListInput::Up | ListInput::Down | ListInput::PageUp | ListInput::PageDown | ListInput::Order)) =
+            ryg_app::for_list(&event.code(), event.repeat())
+        {
+            event.prevent_default();
+            list::select(&mut page.library().songs.borrow_mut(), input);
+        }
+    });
+    listen("order", "change", page, |page, _: Event| {
+        list::change_order(&mut page.library().songs.borrow_mut());
     });
     listen("songs", "click", page, |page, event: MouseEvent| {
         let library = page.library();
         let mut songs = library.songs.borrow_mut();
         match list::clicked(&event) {
-            Some(Click::Song(song)) => {
-                songs.select_song(song);
+            Some(Click::Row(row)) => {
+                songs.select_row(row);
                 list::show(&songs);
             }
             Some(Click::Arrow(input)) => list::select(&mut songs, input),
@@ -141,10 +172,16 @@ fn listen_to_list(page: &Rc<Page>) {
         }
     });
     listen("songs", "dblclick", page, |page, event: MouseEvent| {
-        if let Some(Click::Song(_)) = list::clicked(&event) {
+        if let Some(Click::Row(_)) = list::clicked(&event) {
             spawn_local(play(page.clone()));
         }
     });
+}
+
+fn leave_search(page: &Page) {
+    element::<HtmlInputElement>("search").set_value("");
+    list::leave_search(&mut page.library().songs.borrow_mut());
+    element::<HtmlElement>("songs").focus().expect("focusing does not throw");
 }
 
 impl Page {

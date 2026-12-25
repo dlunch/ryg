@@ -17,12 +17,14 @@ use bevy::{
 use crate::{
     Act, BACKGROUND, DETAIL_COLOR, Screen, Snapshot, WINDOW_SIZE,
     loading::{LoadChart, Loader},
-    songs::{Column, ListInput, ListedChart, Songs},
+    songs::{Column, ListInput, ListedChart, Order, Songs},
     title_font,
 };
 
 const MARGIN: f32 = 20.0;
-const HEADER_HEIGHT: f32 = 44.0;
+pub const HEADER_HEIGHT: f32 = 44.0;
+/// Of the texts next to the search.
+const COUNT_WIDTH: f32 = 460.0;
 const ROW_HEIGHT: f32 = 46.0;
 /// Of the second line of a row. The title has the first one for itself.
 const DETAIL_HEIGHT: f32 = 18.0;
@@ -60,6 +62,28 @@ pub struct Library {
     pub load: LoadChart,
 }
 
+/// A key press in the list.
+#[derive(Message)]
+pub enum ListEvent {
+    Input(ListInput),
+    /// Text for the end of the search.
+    Text(String),
+    /// Text that an input method has not finished yet, instead of the last one.
+    Composition(String),
+    /// Removes the last letter of the search.
+    Erase,
+    /// Leaves the search, or the list if there is none.
+    Leave,
+}
+
+/// What the player has typed to search for.
+#[derive(Resource, Default)]
+struct Search {
+    text: String,
+    /// Follows the text until the input method finishes it.
+    composition: String,
+}
+
 #[derive(Resource)]
 struct Arrivals(SyncCell<Receiver<ListedChart>>);
 
@@ -70,6 +94,9 @@ struct Choice {
     /// Why the last song could not be loaded, until the next input.
     error: Option<String>,
 }
+
+#[derive(Component)]
+struct SearchText;
 
 #[derive(Component)]
 struct CountText;
@@ -95,6 +122,7 @@ pub fn add_to(app: &mut App, charts: Receiver<ListedChart>, loader: Loader) {
     app.insert_resource(Arrivals(SyncCell::new(charts)))
         .insert_resource(Choice { loader, error: None })
         .init_resource::<Songs>()
+        .init_resource::<Search>()
         .add_systems(OnEnter(Screen::List), spawn)
         .add_systems(
             Update,
@@ -102,6 +130,7 @@ pub fn add_to(app: &mut App, charts: Receiver<ListedChart>, loader: Loader) {
                 receive_charts,
                 receive_failure,
                 handle_input,
+                show_search,
                 show_songs,
                 show_arrows,
                 show_status,
@@ -114,16 +143,33 @@ pub fn add_to(app: &mut App, charts: Receiver<ListedChart>, loader: Loader) {
 
 fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let header_y = (WINDOW_SIZE.y - HEADER_HEIGHT) / 2.0;
+    let font = title_font();
+    commands.spawn((
+        DespawnOnExit(Screen::List),
+        SearchText,
+        Text2d::default(),
+        TextFont {
+            font: font.clone(),
+            ..TextFont::from_font_size(20.0)
+        },
+        Anchor::CENTER_LEFT,
+        Transform::from_xyz(ARTIST_X, header_y, ROW_LAYER),
+    ));
+    commands.spawn((
+        DespawnOnExit(Screen::List),
+        Sprite::from_color(BACKGROUND, Vec2::new(COUNT_WIDTH, HEADER_HEIGHT)),
+        Anchor::CENTER_RIGHT,
+        Transform::from_xyz(RIGHT_EDGE, header_y, DETAIL_LAYER),
+    ));
     commands.spawn((
         DespawnOnExit(Screen::List),
         CountText,
         Text2d::default(),
         TextFont::from_font_size(20.0),
-        Anchor::CENTER_LEFT,
-        Transform::from_xyz(ARTIST_X, header_y, 0.0),
+        Anchor::CENTER_RIGHT,
+        Transform::from_xyz(RIGHT_EDGE - MARGIN / 2.0, header_y, DETAIL_LAYER + 0.5),
     ));
 
-    let font = title_font();
     for row in 0..ROW_COUNT {
         let top = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT - row as f32 * ROW_HEIGHT;
         let color = if row == SELECTED_ROW { SELECTED_ROW_COLOR } else { ROW_COLOR };
@@ -267,19 +313,58 @@ fn receive_failure(mut choice: ResMut<Choice>) {
     choice.error = Some(error);
 }
 
-fn handle_input(mut inputs: MessageReader<ListInput>, mut songs: ResMut<Songs>, mut choice: ResMut<Choice>, snapshot: Option<Res<Snapshot>>) {
-    for &input in inputs.read() {
-        songs.select(input, ROW_COUNT);
+fn handle_input(
+    mut events: MessageReader<ListEvent>,
+    mut songs: ResMut<Songs>,
+    mut search: ResMut<Search>,
+    mut choice: ResMut<Choice>,
+    snapshot: Option<Res<Snapshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    for event in events.read() {
         choice.error = None;
-        if matches!(input, ListInput::Play)
-            && let Some(chart) = songs.selected_chart()
-        {
-            // The first song has those of the options.
-            let settings = snapshot.map_or(choice.loader.options.settings, |snapshot| snapshot.settings);
-            choice.loader.play(chart, settings);
-            return;
+        match event {
+            ListEvent::Input(input) => {
+                songs.select(*input, ROW_COUNT);
+                if matches!(input, ListInput::Play)
+                    && let Some(chart) = songs.selected_chart()
+                {
+                    // The first song has those of the options.
+                    let settings = snapshot.map_or(choice.loader.options.settings, |snapshot| snapshot.settings);
+                    choice.loader.play(chart, settings);
+                    return;
+                }
+            }
+            ListEvent::Text(text) => search.text.push_str(text),
+            ListEvent::Composition(text) => search.composition.clone_from(text),
+            ListEvent::Erase => {
+                search.text.pop();
+            }
+            ListEvent::Leave if songs.search().is_empty() => {
+                exit.write(AppExit::Success);
+                return;
+            }
+            ListEvent::Leave => {
+                *search = Search::default();
+                songs.leave_search();
+            }
+        }
+        let text = format!("{}{}", search.text, search.composition);
+        if text != songs.search() {
+            songs.set_search(text);
         }
     }
+}
+
+fn show_search(songs: Res<Songs>, text: Single<(&mut Text2d, &mut TextColor), With<SearchText>>) {
+    let (text, mut color) = text.into_inner();
+    let (shown, shown_color) = if songs.search().is_empty() {
+        ("TYPE TO SEARCH".to_owned(), DETAIL_COLOR)
+    } else {
+        (format!("{}_", songs.search()), Color::WHITE)
+    };
+    text.map_unchanged(|text| &mut text.0).set_if_neq(shown);
+    color.set_if_neq(TextColor(shown_color));
 }
 
 fn show_songs(songs: Res<Songs>, mut cells: Query<(Ref<Cell>, &mut Text2d)>, count: Single<&mut Text2d, (With<CountText>, Without<Cell>)>) {
@@ -287,16 +372,20 @@ fn show_songs(songs: Res<Songs>, mut cells: Query<(Ref<Cell>, &mut Text2d)>, cou
         if !songs.is_changed() && !cell.is_added() {
             continue;
         }
-        let song = (songs.selected() + cell.row).checked_sub(SELECTED_ROW);
-        let shown = song.and_then(|song| songs.row(song)).map(|row| row.text(cell.column));
+        let row = (songs.selected() + cell.row).checked_sub(SELECTED_ROW);
+        let shown = row.and_then(|row| songs.row(row)).map(|row| row.text(cell.column));
         text.map_unchanged(|text| &mut text.0).set_if_neq(shown.unwrap_or_default());
     }
-    let position = if songs.song_count() == 0 { 0 } else { songs.selected() + 1 };
-    let scanning = if songs.is_scanning { "  SCANNING..." } else { "" };
+    let position = if songs.row_count() == 0 { 0 } else { songs.selected() + 1 };
+    let scanning = if songs.is_scanning { "SCANNING...  " } else { "" };
+    let order = match songs.order() {
+        Order::Name => "BY NAME",
+        Order::Difficulty => "BY DIFFICULTY",
+    };
     count
         .into_inner()
         .map_unchanged(|text| &mut text.0)
-        .set_if_neq(format!("{position} / {}{scanning}", songs.song_count()));
+        .set_if_neq(format!("{scanning}{order}  {position} / {}", songs.row_count()));
 }
 
 fn show_arrows(songs: Res<Songs>, mut arrows: Query<(&Arrow, &mut Visibility)>) {
@@ -314,8 +403,13 @@ fn show_status(songs: Res<Songs>, choice: Res<Choice>, text: Single<(&mut Text2d
     let (text, mut color) = text.into_inner();
     let (shown, shown_color) = match &choice.error {
         Some(error) => (error.as_str(), ERROR_COLOR),
-        None if !songs.is_scanning && songs.song_count() == 0 => ("There are no charts.", DETAIL_COLOR),
-        None => ("LEFT AND RIGHT FOR THE DIFFICULTY, ENTER TO PLAY, ESC TO QUIT", DETAIL_COLOR),
+        None if !songs.search().is_empty() && songs.row_count() == 0 => ("Nothing has been found. ESC TO LEAVE THE SEARCH", DETAIL_COLOR),
+        None if !songs.search().is_empty() => ("ENTER TO PLAY, ESC TO LEAVE THE SEARCH", DETAIL_COLOR),
+        None if !songs.is_scanning && songs.row_count() == 0 => ("There are no charts.", DETAIL_COLOR),
+        None => (
+            "LEFT AND RIGHT FOR THE DIFFICULTY, F2 FOR THE ORDER, ENTER TO PLAY, ESC TO QUIT",
+            DETAIL_COLOR,
+        ),
     };
     text.map_unchanged(|text| &mut text.0).set_if_neq(shown.to_owned());
     color.set_if_neq(TextColor(shown_color));

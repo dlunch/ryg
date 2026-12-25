@@ -18,20 +18,20 @@ use bevy::{
 use ryg_player::InputKind;
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
-    event::{ElementState, KeyEvent, WindowEvent},
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+    event::{ElementState, Ime, KeyEvent, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
     keyboard::{KeyCode, PhysicalKey},
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
     window::WindowId,
 };
 
 #[cfg(target_os = "macos")]
 use crate::main_thread::MainThreadTasks;
 use crate::{
-    Act, Error, ListedChart, Options, Stage, WINDOW_SIZE, key_bindings,
+    Act, Error, ListedChart, Options, Screen, Stage, WINDOW_SIZE, key_bindings,
     loading::{self, LoadChart, Loader},
-    song_list::{self, Library},
-    songs::ListInput,
+    song_list::{self, HEADER_HEIGHT, Library, ListEvent},
 };
 
 /// Time between frames while the window is hidden. Drawing then may not wait for the display, and would keep a core busy.
@@ -43,6 +43,8 @@ pub enum Wake {
     #[cfg(target_os = "macos")]
     Tasks,
     RendererEnded,
+    /// To let input methods take the keys, which they would delay during a song, or not anymore.
+    ComposeText(bool),
 }
 
 /// Wakes the event loop on drop, so also when the renderer ends by a panic.
@@ -57,8 +59,7 @@ impl Drop for RendererEnd {
 
 /// What the renderer has to know about the window.
 enum WindowChange {
-    /// A key was pressed in the song list.
-    ListInput(ListInput),
+    ListEvent(ListEvent),
     /// Of size 0 while minimized on Windows.
     Resolution(WindowResolution),
     Occluded(bool),
@@ -188,7 +189,7 @@ impl ApplicationHandler<Wake> for EventHandler {
             // Synthetic events tell about keys that were already down when the window got the focus.
             WindowEvent::KeyboardInput {
                 event:
-                    KeyEvent {
+                    ref event @ KeyEvent {
                         physical_key: PhysicalKey::Code(code),
                         state,
                         repeat,
@@ -207,9 +208,11 @@ impl ApplicationHandler<Wake> for EventHandler {
                         };
                         key_bindings::handle_key(game, &code, kind, now)
                     }
-                    Act::Choosing if state == ElementState::Pressed && code != KeyCode::Escape => {
-                        if let Some(input) = key_bindings::for_list(&code, repeat) {
-                            renderer.tell(WindowChange::ListInput(input));
+                    Act::Choosing if self.has_list => {
+                        if state == ElementState::Pressed
+                            && let Some(event) = list_event(event, code)
+                        {
+                            renderer.tell(WindowChange::ListEvent(event));
                         }
                         false
                     }
@@ -221,10 +224,16 @@ impl ApplicationHandler<Wake> for EventHandler {
                 let act = mem::take(&mut *stage);
                 // The sound ends outside of the lock.
                 drop(stage);
-                if matches!(act, Act::Choosing) || !self.has_list {
+                drop(act);
+                if !self.has_list {
                     renderer.changes = None;
                 }
             }
+            WindowEvent::Ime(ime) if matches!(*self.stage.lock().expect("a panic ends the game"), Act::Choosing) => match ime {
+                Ime::Preedit(text, _) => renderer.tell(WindowChange::ListEvent(ListEvent::Composition(text))),
+                Ime::Commit(text) => renderer.tell(WindowChange::ListEvent(ListEvent::Text(text))),
+                Ime::Enabled | Ime::Disabled => {}
+            },
             // The window is not told about keys released while it has no focus.
             WindowEvent::Focused(false) => {
                 if let Act::Playing(game) = &mut *self.stage.lock().expect("a panic ends the game") {
@@ -233,6 +242,7 @@ impl ApplicationHandler<Wake> for EventHandler {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 renderer.tell(WindowChange::Resolution(resolution(&renderer.window)));
+                place_input_method(&renderer.window);
             }
             WindowEvent::Occluded(is_occluded) => renderer.tell(WindowChange::Occluded(is_occluded)),
             WindowEvent::CloseRequested => renderer.changes = None,
@@ -245,6 +255,12 @@ impl ApplicationHandler<Wake> for EventHandler {
             #[cfg(target_os = "macos")]
             Wake::Tasks => self.tasks.run(),
             Wake::RendererEnded => event_loop.exit(),
+            Wake::ComposeText(is_allowed) => {
+                if let Some(Ok(renderer)) = &self.renderer {
+                    renderer.window.set_ime_allowed(is_allowed);
+                    place_input_method(&renderer.window);
+                }
+            }
         }
     }
 }
@@ -264,6 +280,13 @@ impl EventHandler {
         let (sender, changes) = mpsc::channel();
         let resolution = resolution(&window);
         let end = RendererEnd(self.proxy.clone());
+        let compose_text = |is_allowed| {
+            let proxy = self.proxy.clone();
+            // Fails when the event loop has ended first, by an error of its own.
+            move || drop(proxy.send_event(Wake::ComposeText(is_allowed)))
+        };
+        let (allow_composing, forbid_composing) = (compose_text(true), compose_text(false));
+        let has_list = self.has_list;
         let stage = self.stage.clone();
         let add_choice = self.add_choice.take().expect("the window is opened once");
         #[cfg(target_os = "macos")]
@@ -283,9 +306,13 @@ impl EventHandler {
                 let mut app = crate::draw(stage, plugins);
                 loading::add_to(&mut app);
                 add_choice(&mut app);
-                app.add_message::<ListInput>()
-                    .insert_resource(WindowChanges(SyncCell::new(changes)))
+                app.insert_resource(WindowChanges(SyncCell::new(changes)))
+                    .add_message::<ListEvent>()
                     .add_systems(First, follow_window);
+                if has_list {
+                    app.add_systems(OnEnter(Screen::List), allow_composing)
+                        .add_systems(OnExit(Screen::List), forbid_composing);
+                }
                 app.world_mut().spawn((Window { resolution, ..default() }, PrimaryWindow, handle));
                 #[cfg(target_os = "macos")]
                 app.sub_app_mut(bevy::render::RenderApp).insert_resource(executor);
@@ -299,6 +326,34 @@ impl EventHandler {
             thread,
         })
     }
+}
+
+/// What a key press does in the song list.
+fn list_event(event: &KeyEvent, code: KeyCode) -> Option<ListEvent> {
+    match code {
+        KeyCode::Escape => return (!event.repeat).then_some(ListEvent::Leave),
+        KeyCode::Backspace => return Some(ListEvent::Erase),
+        _ => {}
+    }
+    if let Some(input) = key_bindings::for_list(&code, event.repeat) {
+        return Some(ListEvent::Input(input));
+    }
+    let text = event.text_with_all_modifiers()?;
+
+    (!text.contains(char::is_control)).then(|| ListEvent::Text(text.into()))
+}
+
+/// Lets the window of an input method be below the search.
+fn place_input_method(window: &winit::window::Window) {
+    let size = window.inner_size();
+    let (width, height) = (f64::from(size.width), f64::from(size.height));
+    // Like the camera, which shows `WINDOW_SIZE` as large as it fits in the middle.
+    let scale = (width / f64::from(WINDOW_SIZE.x)).min(height / f64::from(WINDOW_SIZE.y));
+    let left = (width - f64::from(WINDOW_SIZE.x) * scale) / 2.0;
+    let top = (height - f64::from(WINDOW_SIZE.y) * scale) / 2.0;
+    let area = PhysicalSize::new(width - left, f64::from(HEADER_HEIGHT) * scale);
+
+    window.set_ime_cursor_area(PhysicalPosition::new(left, top), area);
 }
 
 fn resolution(window: &winit::window::Window) -> WindowResolution {
@@ -315,7 +370,7 @@ fn follow_window(
     mut is_occluded: Local<bool>,
     window: Single<(Entity, &mut Window)>,
     mut resized: MessageWriter<WindowResized>,
-    mut list_inputs: MessageWriter<ListInput>,
+    mut list_events: MessageWriter<ListEvent>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let (entity, mut window) = window.into_inner();
@@ -323,8 +378,8 @@ fn follow_window(
     let mut wait = if is_hidden { HIDDEN_FRAME_TIME } else { Duration::ZERO };
     loop {
         match changes.0.get().recv_timeout(mem::take(&mut wait)) {
-            Ok(WindowChange::ListInput(input)) => {
-                list_inputs.write(input);
+            Ok(WindowChange::ListEvent(event)) => {
+                list_events.write(event);
             }
             Ok(WindowChange::Occluded(value)) => *is_occluded = value,
             Ok(WindowChange::Resolution(resolution)) => {

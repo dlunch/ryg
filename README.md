@@ -70,8 +70,14 @@ These are positions on a US keyboard, whatever layout is in use.
 | --- | --- |
 | `Up` `Down` `PageUp` `PageDown` `Home` `End` | Move the selection |
 | `Left` `Right` | Choose the difficulty |
+| Letters, `Backspace` | Search for songs that have every word in the title or the artist |
+| `F2` | Order by name or by difficulty |
 | `Enter` | Play |
-| `Esc` | Quit the desktop program |
+| `Esc` | Leave the search. Without one, quit the desktop program |
+
+By difficulty, a song has the place of the level that is shown for it, so choosing another difficulty changes the order. Levels of `.bms`, `.ojn` and
+`.vos` files have different scales and follow each other in this order, then come the songs without a level, which are those of DJMax Trilogy. On the
+page there is a field for the search, in which `Left` and `Right` move in the text, and a control for the order.
 
 While a song is loaded, its picture is shown if it has one, and `Esc` leaves it. The loading scene of a DJMax Trilogy song is shown in the desktop
 program only. The background animation of a BMS or DJMax Trilogy song runs beside the lanes. A video of a BMS chart in another format than above is left

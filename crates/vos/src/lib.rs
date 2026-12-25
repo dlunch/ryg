@@ -9,7 +9,7 @@ mod text;
 
 use std::collections::HashMap;
 
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, MidiMessage, Note, Timing, u4};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Level, MidiMessage, Note, Timing, u4};
 use ryg_vfs::{FilePath, Vfs};
 use zerocopy::little_endian::U32;
 
@@ -107,11 +107,13 @@ pub fn load(files: &Vfs, path: &FilePath) -> Result<Chart, Error> {
     bgm.extend(background);
     bgm.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
 
+    let level = u16::from(score.level) + 1;
+
     Ok(Chart {
         title: score.title,
         artist: score.artist,
-        name: format!("Level {}", u16::from(score.level) + 1),
-        level: None,
+        name: format!("Level {level}"),
+        level: Some(Level::Vos(level)),
         lane_count: LANE_COUNT,
         timing: Timing::new(midi::DEFAULT_BPM, &midi.tempos, &[]),
         notes,

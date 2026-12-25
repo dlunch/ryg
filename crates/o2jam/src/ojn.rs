@@ -3,7 +3,7 @@
 use std::{collections::HashMap, iter, mem::size_of, ops::RangeInclusive};
 
 use encoding_rs::Encoding;
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, ChartInfo, Note, Sound, Timing, VoiceId};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, ChartInfo, Level, Note, Sound, Timing, VoiceId};
 use zerocopy::{
     FromBytes, Immutable, KnownLayout, Unaligned,
     little_endian::{F32, U16, U32},
@@ -187,7 +187,7 @@ impl<'a> Song<'a> {
             title: self.text(&self.header.title),
             artist: self.text(&self.header.artist),
             name: self.name(difficulty),
-            level: None,
+            level: Some(self.level(difficulty)),
             lane_count: LANE_COUNT,
             note_count: None,
             bpm: tempo(self.header.tempo)?,
@@ -196,6 +196,10 @@ impl<'a> Song<'a> {
 
     fn name(&self, difficulty: Difficulty) -> String {
         format!("{difficulty:?} {}", self.header.levels[difficulty as usize])
+    }
+
+    fn level(&self, difficulty: Difficulty) -> Level {
+        Level::O2jam(self.header.levels[difficulty as usize].get())
     }
 
     fn text(&self, field: &[u8]) -> String {
@@ -303,7 +307,7 @@ impl<'a> Song<'a> {
             title: self.text(&self.header.title),
             artist: self.text(&self.header.artist),
             name: self.name(difficulty),
-            level: None,
+            level: Some(self.level(difficulty)),
             lane_count: LANE_COUNT,
             timing: Timing::new(tempo(self.header.tempo)?, &tempo_changes, &[]),
             notes,

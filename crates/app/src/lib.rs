@@ -14,6 +14,7 @@ mod main_thread;
 mod pause_menu;
 mod playfield;
 mod result_screen;
+mod search;
 #[cfg(not(target_arch = "wasm32"))]
 mod song_list;
 mod songs;
@@ -44,7 +45,7 @@ use crate::{key_bindings::Key, pause_menu::Choice};
 #[cfg(target_arch = "wasm32")]
 pub use crate::{
     key_bindings::for_list,
-    songs::{Column, ListInput, Songs},
+    songs::{Column, ListInput, Order, Songs},
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::{

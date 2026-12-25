@@ -51,10 +51,22 @@
             <input id="folder" type="file" webkitdirectory />
             <label for="files">or files</label>
             <input id="files" type="file" multiple />
+            <label for="search">Search</label>
+            <div id="find">
+              <input id="search" type="search" placeholder="Title or artist" aria-controls="songs" />
+              <label for="order">Order</label>
+              <select id="order">
+                <option value="name">By name</option>
+                <option value="difficulty">By difficulty</option>
+              </select>
+            </div>
             <div id="songs" role="listbox" tabindex="0" aria-label="Songs"><div id="rows" role="presentation"></div></div>
             <p id="count"></p>
             <button id="clear" type="button">Clear the list</button>
-            <p class="hint">Up and Down choose the song, Left and Right its difficulty, and Enter plays it.</p>
+            <p class="hint">
+              Up and Down choose the song, Left and Right its difficulty, and Enter plays it. What you type in the list goes to the search, which Esc
+              leaves. F2 changes the order.
+            </p>
           </section>
           <section>
             <h2>Options</h2>

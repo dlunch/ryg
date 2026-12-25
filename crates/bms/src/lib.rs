@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, ChartInfo, Note, SampleId, Sound, Timing, VoiceId};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, ChartInfo, Level, Note, SampleId, Sound, Timing, VoiceId};
 use ryg_vfs::{FilePath, Vfs};
 
 use self::source::{Channel, Object, ObjectId, Source, channel};
@@ -187,7 +187,7 @@ fn convert(source: &Source, samples: HashMap<SampleId, Arc<[u8]>>) -> Result<Cha
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" "),
-        level: source.play_level.parse().ok(),
+        level: source.play_level.parse().ok().map(Level::Bms),
         lane_count: lanes.len() as u8,
         timing: timing(source),
         notes,

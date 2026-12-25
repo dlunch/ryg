@@ -103,10 +103,11 @@ pub fn for_list(code: &Code, is_repeat: bool) -> Option<ListInput> {
         (code!(End), ListInput::Last),
         (code!(Enter), ListInput::Play),
         (code!(NumpadEnter), ListInput::Play),
+        (code!(F2), ListInput::Order),
     ];
     let (_, input) = keys.into_iter().find(|(key, _)| *key == code)?;
 
-    (!is_repeat || !matches!(input, ListInput::Play)).then_some(input)
+    (!is_repeat || !matches!(input, ListInput::Play | ListInput::Order)).then_some(input)
 }
 
 /// Passes a key that went down or up at `at` on to the session. Tells whether the player leaves the song by it.

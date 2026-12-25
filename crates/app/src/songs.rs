@@ -1,10 +1,12 @@
 //! The songs to choose from, and which chart of them is selected.
 
-use std::{ops::Range, path::PathBuf};
+use std::{cmp::Ordering, ops::Range, path::PathBuf};
 
 use bevy::prelude::*;
 use ryg_chart::ChartInfo;
 use ryg_loader::SongKey;
+
+use crate::search::searchable;
 
 /// A chart to choose, known by its file and its index among the charts of that file.
 pub struct ListedChart {
@@ -12,17 +14,27 @@ pub struct ListedChart {
     pub index: usize,
     pub info: ChartInfo,
     song: SongKey,
+    /// The title and the artist.
+    searchable: String,
 }
 
 impl ListedChart {
     pub fn new(file: PathBuf, index: usize, info: ChartInfo) -> Self {
         let song = SongKey::new(&file, &info);
 
-        Self { file, index, info, song }
+        let searchable = searchable(&format!("{}\n{}", info.title, info.artist));
+
+        Self {
+            file,
+            index,
+            info,
+            song,
+            searchable,
+        }
     }
 }
 
-#[derive(Message, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum ListInput {
     Up,
     Down,
@@ -34,7 +46,17 @@ pub enum ListInput {
     Left,
     /// The next chart of the song.
     Right,
+    /// The other order.
+    Order,
     Play,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Order {
+    #[default]
+    Name,
+    /// By the level of the chart that each row shows. Songs without one come last.
+    Difficulty,
 }
 
 /// The songs found so far.
@@ -42,14 +64,18 @@ pub enum ListInput {
 pub struct Songs {
     /// By song, and the charts of a song by keys and from easy to hard.
     charts: Vec<ListedChart>,
-    /// Where the charts of each song are in `charts`.
+    /// Where the charts of each song are in `charts`, by name.
     ranges: Vec<Range<usize>>,
-    /// Index into `ranges`.
+    /// Indices into `ranges` of the songs that match the search, in the order that the list shows.
+    rows: Vec<usize>,
+    /// Index into `rows`.
     selected: usize,
-    /// Index into `charts`, of one of the selected song.
+    /// Index into `charts`, of one of the selected song. While there are no rows, it is the one selected last.
     selected_chart: usize,
-    /// Whether the player has moved the selection. Until then it stays at the top.
+    /// Whether the player has chosen the selected song. Until then the selection stays at the top.
     is_chosen: bool,
+    search: String,
+    order: Order,
     preferred: Difficulty,
     /// Whether more may be found.
     pub is_scanning: bool,
@@ -109,26 +135,30 @@ impl Row<'_> {
 }
 
 impl Songs {
-    pub fn song_count(&self) -> usize {
-        self.ranges.len()
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
     }
 
-    /// Index of the selected song.
+    /// Index of the row with the selected song.
     pub fn selected(&self) -> usize {
         self.selected
     }
 
     pub fn selected_chart(&self) -> Option<&ListedChart> {
-        self.charts.get(self.selected_chart)
+        (!self.rows.is_empty()).then(|| &self.charts[self.selected_chart])
     }
 
-    pub fn row(&self, song: usize) -> Option<Row<'_>> {
-        let range = self.ranges.get(song)?;
-        let chart = if song == self.selected {
-            self.selected_chart
-        } else {
-            self.preferred_chart(range)
-        };
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+
+    pub fn order(&self) -> Order {
+        self.order
+    }
+
+    pub fn row(&self, row: usize) -> Option<Row<'_>> {
+        let range = &self.ranges[*self.rows.get(row)?];
+        let chart = self.shown_chart(range);
 
         Some(Row {
             chart: &self.charts[chart],
@@ -138,16 +168,21 @@ impl Songs {
     }
 
     pub fn add(&mut self, charts: Vec<ListedChart>) {
-        let chosen = self
-            .selected_chart()
-            .filter(|_| self.is_chosen)
-            .map(|chart| (chart.file.clone(), chart.index));
+        let selected = self.charts.get(self.selected_chart).map(|chart| (chart.file.clone(), chart.index));
 
         self.charts.extend(charts);
         self.charts.sort_by(|a, b| {
-            let key = |chart: &ListedChart| (chart.info.lane_count, chart.info.level);
+            // The charts of a file are in order there, even if their levels are not.
+            let by_level = || {
+                if a.file == b.file {
+                    Ordering::Equal
+                } else {
+                    a.info.level.cmp(&b.info.level)
+                }
+            };
             let by_place = || (&a.file, a.index).cmp(&(&b.file, b.index));
-            a.song.cmp(&b.song).then_with(|| key(a).cmp(&key(b))).then_with(by_place)
+            let by_keys = || a.info.lane_count.cmp(&b.info.lane_count);
+            a.song.cmp(&b.song).then_with(by_keys).then_with(by_level).then_with(by_place)
         });
         self.ranges.clear();
         let mut start = 0;
@@ -156,21 +191,82 @@ impl Songs {
             start += charts.len();
         }
 
-        let Some((file, index)) = chosen else {
-            self.selected_chart = self.ranges.first().map_or(0, |range| self.preferred_chart(range));
-            return;
-        };
-        let is_chosen = |chart: &ListedChart| chart.index == index && chart.file == file;
-        self.selected_chart = self.charts.iter().position(is_chosen).expect("charts are never removed");
-        self.selected = self.ranges.partition_point(|range| range.end <= self.selected_chart);
+        if let Some((file, index)) = selected {
+            let is_selected = |chart: &ListedChart| chart.index == index && chart.file == file;
+            self.selected_chart = self.charts.iter().position(is_selected).expect("charts are never removed");
+        }
+        self.arrange();
     }
 
-    /// Moves the selection. A page has `page_size` songs.
+    /// Lists only the songs that have every word of `search` in the title or the artist.
+    pub fn set_search(&mut self, search: String) {
+        self.search = search;
+        self.arrange();
+    }
+
+    /// Lists all songs again. What has been found stays selected.
+    pub fn leave_search(&mut self) {
+        self.is_chosen |= !self.search.is_empty() && !self.rows.is_empty();
+        self.set_search(String::new());
+    }
+
+    pub fn set_order(&mut self, order: Order) {
+        self.order = order;
+        self.arrange();
+    }
+
+    /// Fills the rows. The chosen song stays selected, or gives way to the next one if it does not match the search.
+    fn arrange(&mut self) {
+        if self.ranges.is_empty() {
+            return;
+        }
+        let search = searchable(&self.search);
+        let matches = |&song: &usize| {
+            let charts = &self.charts[self.ranges[song].clone()];
+            search
+                .split_whitespace()
+                .all(|word| charts.iter().any(|chart| chart.searchable.contains(word)))
+        };
+        let key = |&song: &usize| {
+            let level = match self.order {
+                Order::Name => None,
+                Order::Difficulty => self.charts[self.shown_chart(&self.ranges[song])].info.level,
+            };
+            (level.is_none(), level, song)
+        };
+        let mut rows: Vec<_> = (0..self.ranges.len()).filter(matches).collect();
+        rows.sort_by_cached_key(key);
+
+        let song = self.ranges.partition_point(|range| range.end <= self.selected_chart);
+        let selected = if self.is_chosen {
+            let selected_key = key(&song);
+            rows.partition_point(|row| key(row) < selected_key).min(rows.len().saturating_sub(1))
+        } else {
+            0
+        };
+        let selected_song = rows.get(selected).copied();
+
+        self.rows = rows;
+        self.selected = selected;
+        if let Some(selected_song) = selected_song.filter(|&selected| selected != song || !self.is_chosen) {
+            self.selected_chart = self.preferred_chart(&self.ranges[selected_song]);
+        }
+    }
+
+    /// Moves the selection or changes the order. A page has `page_size` songs.
     pub fn select(&mut self, input: ListInput, page_size: usize) {
-        let Some(range) = self.ranges.get(self.selected).cloned() else {
+        if matches!(input, ListInput::Order) {
+            self.set_order(match self.order {
+                Order::Name => Order::Difficulty,
+                Order::Difficulty => Order::Name,
+            });
+            return;
+        }
+        let Some(&song) = self.rows.get(self.selected) else {
             return;
         };
-        let song = match input {
+        self.is_chosen = true;
+        let row = match input {
             ListInput::Up => self.selected.saturating_sub(1),
             ListInput::Down => self.selected + 1,
             ListInput::PageUp => self.selected.saturating_sub(page_size),
@@ -178,6 +274,7 @@ impl Songs {
             ListInput::First => 0,
             ListInput::Last => usize::MAX,
             ListInput::Left | ListInput::Right => {
+                let range = self.ranges[song].clone();
                 let chart = if matches!(input, ListInput::Left) {
                     self.selected_chart.saturating_sub(1)
                 } else {
@@ -185,20 +282,31 @@ impl Songs {
                 };
                 self.selected_chart = chart.clamp(range.start, range.end - 1);
                 self.preferred = self.difficulty(&range, self.selected_chart);
-                self.is_chosen = true;
+                // The other rows show another chart too.
+                if self.order == Order::Difficulty {
+                    self.arrange();
+                }
                 return;
             }
-            ListInput::Play => return,
+            ListInput::Order | ListInput::Play => return,
         };
-        self.select_song(song.min(self.ranges.len() - 1));
+        self.select_row(row.min(self.rows.len() - 1));
     }
 
-    /// Selects the song in a row.
-    pub fn select_song(&mut self, song: usize) {
+    pub fn select_row(&mut self, row: usize) {
         self.is_chosen = true;
-        if song != self.selected {
-            self.selected = song;
-            self.selected_chart = self.preferred_chart(&self.ranges[song]);
+        if row != self.selected {
+            self.selected = row;
+            self.selected_chart = self.preferred_chart(&self.ranges[self.rows[row]]);
+        }
+    }
+
+    /// Of the charts in `range`, those of a song, the one that is selected, or would be when the song is.
+    fn shown_chart(&self, range: &Range<usize>) -> usize {
+        if range.contains(&self.selected_chart) {
+            self.selected_chart
+        } else {
+            self.preferred_chart(range)
         }
     }
 
@@ -228,20 +336,31 @@ impl Songs {
 
 #[cfg(test)]
 mod tests {
+    use ryg_chart::Level;
+
     use super::*;
 
     fn chart(file: &str, title: &str, lane_count: u8, level: u32) -> ListedChart {
+        chart_with(file, 0, title, lane_count, Some(Level::Bms(level)))
+    }
+
+    fn chart_with(file: &str, index: usize, title: &str, lane_count: u8, level: Option<Level>) -> ListedChart {
         let info = ChartInfo {
             title: title.into(),
             artist: String::new(),
             name: String::new(),
-            level: Some(level),
+            level,
             lane_count,
             note_count: None,
             bpm: 120.0,
         };
 
-        ListedChart::new(file.into(), 0, info)
+        ListedChart::new(file.into(), index, info)
+    }
+
+    fn titles(songs: &Songs) -> Vec<&str> {
+        let rows = (0..songs.row_count()).map(|row| &*songs.row(row).unwrap().chart.info.title);
+        rows.collect()
     }
 
     fn selected(songs: &Songs) -> &str {
@@ -307,7 +426,80 @@ mod tests {
             chart("o/2.ojn", "Song", 7, 1),
         ]);
 
-        let counts = (0..songs.song_count()).map(|song| songs.row(song).unwrap().chart_count);
+        let counts = (0..songs.row_count()).map(|row| songs.row(row).unwrap().chart_count);
         assert_eq!(counts.collect::<Vec<_>>(), [1, 1, 2, 1, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn search_keeps_the_chosen_song_or_selects_the_next_one() {
+        let mut songs = Songs::default();
+        songs.add(
+            ["Red Sky", "Blue", "Red", "Sky", "Green Sky"]
+                .map(|title| chart(title, title, 7, 1))
+                .into(),
+        );
+        songs.select(ListInput::Last, 13);
+        assert_eq!(selected(&songs), "Sky");
+
+        songs.set_search("sKY".into());
+        assert_eq!((titles(&songs), selected(&songs)), (vec!["Green Sky", "Red Sky", "Sky"], "Sky"));
+
+        // The words may be anywhere. Songs that arrive are searched too.
+        songs.set_search("sky re".into());
+        assert_eq!((titles(&songs), selected(&songs)), (vec!["Green Sky", "Red Sky"], "Red Sky"));
+        songs.add(vec![chart("a", "A Reddish Sky", 7, 1), chart("b", "B", 7, 1)]);
+        assert_eq!(
+            (titles(&songs), selected(&songs)),
+            (vec!["A Reddish Sky", "Green Sky", "Red Sky"], "Red Sky")
+        );
+
+        songs.set_search("nothing".into());
+        songs.select(ListInput::Down, 13);
+        assert!(songs.selected_chart().is_none());
+
+        songs.set_search(String::new());
+        assert_eq!((songs.row_count(), selected(&songs)), (7, "Red Sky"));
+    }
+
+    #[test]
+    fn found_song_stays_selected_after_the_search() {
+        let mut songs = Songs::default();
+        songs.add(["A", "B", "C"].map(|title| chart(title, title, 7, 1)).into());
+
+        songs.set_search("b".into());
+        songs.leave_search();
+
+        assert_eq!((songs.row_count(), selected(&songs)), (3, "B"));
+    }
+
+    #[test]
+    fn songs_are_ordered_by_the_level_of_the_chosen_difficulty() {
+        let o2jam = |title: &str, levels: [u16; 3]| {
+            let charts = levels.into_iter().enumerate();
+            charts
+                .map(|(index, level)| chart_with(&format!("{title}.ojn"), index, title, 7, Some(Level::O2jam(level))))
+                .collect::<Vec<_>>()
+        };
+        let mut songs = Songs::default();
+        songs.set_order(Order::Difficulty);
+        songs.add(o2jam("A", [3, 20, 30]));
+        // Levels that go down do not change what is the easiest one.
+        songs.add(o2jam("B", [5, 40, 10]));
+        songs.add(vec![
+            chart_with("c.pak", 0, "C", 4, None),
+            chart_with("d.vos", 0, "D", 7, Some(Level::Vos(2))),
+            chart("e.bms", "E", 8, 12),
+        ]);
+        assert_eq!(titles(&songs), ["E", "A", "B", "D", "C"]);
+
+        songs.select(ListInput::Down, 13);
+        for (rows, difficulty) in [(["E", "A", "B", "D", "C"], 1), (["E", "B", "A", "D", "C"], 2)] {
+            songs.select(ListInput::Right, 13);
+            assert_eq!((titles(&songs), selected(&songs)), (rows.into(), "A.ojn"));
+            assert_eq!(songs.selected_chart().unwrap().index, difficulty);
+        }
+
+        songs.select(ListInput::Order, 13);
+        assert_eq!((titles(&songs), selected(&songs)), (vec!["A", "B", "C", "D", "E"], "A.ojn"));
     }
 }
