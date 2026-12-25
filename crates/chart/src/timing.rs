@@ -75,6 +75,10 @@ impl Timing {
         Self { segments }
     }
 
+    pub fn initial_bpm(&self) -> f64 {
+        self.segments[0].bpm
+    }
+
     /// Seconds from the start of the chart at which `beat` is reached.
     pub fn time_at(&self, beat: Beat) -> f64 {
         let index = self.segments.partition_point(|segment| segment.beat <= beat.0).saturating_sub(1);

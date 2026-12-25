@@ -30,6 +30,32 @@ pub struct Chart {
     pub samples: HashMap<SampleId, Arc<[u8]>>,
 }
 
+/// What a song list shows of a chart.
+pub struct ChartInfo {
+    pub title: String,
+    pub artist: String,
+    /// `Chart::name`
+    pub name: String,
+    pub lane_count: u8,
+    /// `None` if only reading the whole chart would tell.
+    pub note_count: Option<usize>,
+    /// Tempo at the start, or the one a format declares for the song.
+    pub bpm: f64,
+}
+
+impl Chart {
+    pub fn info(&self) -> ChartInfo {
+        ChartInfo {
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            name: self.name.clone(),
+            lane_count: self.lane_count,
+            note_count: Some(self.notes.len()),
+            bpm: self.timing.initial_bpm(),
+        }
+    }
+}
+
 impl fmt::Display for Chart {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !self.artist.is_empty() {
