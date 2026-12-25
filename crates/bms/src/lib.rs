@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, SampleId, Sound, Timing};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, SampleId, Sound, Timing, VoiceId};
 
 use self::source::{Channel, Object, ObjectId, Source, channel};
 
@@ -76,7 +76,12 @@ pub fn load(data: &[u8], read_file: &dyn Fn(&str) -> io::Result<Vec<u8>>) -> Res
     let volume = source.volume.map_or(1.0, |percent| (percent / 100.0).min(1.0) as f32);
     let sound = |id: ObjectId| {
         let id = SampleId::from(id);
-        samples.contains_key(&id).then_some(Sound::Sample { id, volume, pan: 0.0 })
+        samples.contains_key(&id).then_some(Sound::Sample {
+            id,
+            voice: VoiceId(id.0),
+            volume,
+            pan: 0.0,
+        })
     };
 
     let mut background = source.objects(channel::BGM);

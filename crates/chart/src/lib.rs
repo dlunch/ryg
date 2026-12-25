@@ -29,9 +29,12 @@ pub struct Chart {
     pub samples: HashMap<SampleId, Arc<[u8]>>,
 }
 
-/// A sample is a single voice: playing it again cuts off what is left of the previous play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SampleId(pub u32);
+
+/// Playing a voice again cuts off what is left of its previous sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VoiceId(pub u32);
 
 /// A note the player has to hit.
 pub struct Note {
@@ -62,6 +65,7 @@ pub enum BgmAction {
 pub enum Sound {
     Sample {
         id: SampleId,
+        voice: VoiceId,
         /// Linear gain, 0.0 to 1.0.
         volume: f32,
         /// -1.0 is left, 1.0 is right.

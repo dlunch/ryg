@@ -3,7 +3,7 @@
 use std::{collections::HashMap, iter, ops::RangeInclusive};
 
 use encoding_rs::Encoding;
-use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, Sound, Timing};
+use ryg_chart::{Beat, BgmAction, BgmEvent, Chart, Note, Sound, Timing, VoiceId};
 use zerocopy::{
     FromBytes, Immutable, KnownLayout, Unaligned,
     little_endian::{F32, U16, U32},
@@ -208,6 +208,7 @@ impl<'a> Song<'a> {
             let id = cell.kind.bank().sample_id(index);
             samples.contains_key(&id).then(|| Sound::Sample {
                 id,
+                voice: VoiceId(id.0),
                 volume: cell.volume_pan.volume(),
                 pan: cell.volume_pan.pan(),
             })

@@ -100,7 +100,7 @@ fn load_with(ojn: &[u8], ojm: Vec<u8>) -> Vec<Chart> {
 
 /// `(content, volume, pan)`.
 fn heard(chart: &Chart, sound: Sound) -> (&[u8], f32, f32) {
-    let Sound::Sample { id, volume, pan } = sound else {
+    let Sound::Sample { id, volume, pan, .. } = sound else {
         panic!("not a sample")
     };
     (&chart.samples[&id], volume, pan)
