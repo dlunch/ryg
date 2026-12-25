@@ -30,6 +30,10 @@ const LEAD_IN: Duration = Duration::from_secs(2);
 /// needs enough audio ahead to outlast one.
 const BUFFER_SIZE: u32 = if cfg!(target_arch = "wasm32") { 1024 } else { 512 };
 
+/// `BUFFER_SIZE` for a PulseAudio server, which queues more audio of its own.
+#[cfg(target_os = "linux")]
+const PULSEAUDIO_BUFFER_SIZE: u32 = 256;
+
 /// Time in which the clock closes most of its distance to the position the device reports.
 const CLOCK_SETTLING: Duration = Duration::from_millis(500);
 
@@ -83,14 +87,20 @@ impl Audio {
             return Err(Error::SoundFontRequired);
         }
 
-        let device = cpal::default_host().default_output_device().ok_or(Error::NoDevice)?;
+        let host = cpal::default_host();
+        let device = host.default_output_device().ok_or(Error::NoDevice)?;
         let supported = device.default_output_config()?;
         let sample_rate = supported.sample_rate();
+        let buffer_size = match host.id() {
+            #[cfg(target_os = "linux")]
+            cpal::HostId::PulseAudio => PULSEAUDIO_BUFFER_SIZE,
+            _ => BUFFER_SIZE,
+        };
         let config = StreamConfig {
             channels: 2,
             sample_rate,
             buffer_size: match *supported.buffer_size() {
-                SupportedBufferSize::Range { min, max } => BufferSize::Fixed(BUFFER_SIZE.clamp(min, max)),
+                SupportedBufferSize::Range { min, max } => BufferSize::Fixed(buffer_size.clamp(min, max)),
                 SupportedBufferSize::Unknown => BufferSize::Default,
             },
         };
