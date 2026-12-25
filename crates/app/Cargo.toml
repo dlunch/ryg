@@ -13,3 +13,12 @@ ryg-audio = { workspace = true }
 ryg-chart = { workspace = true }
 ryg-player = { workspace = true }
 ryg-session = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { workspace = true, features = ["bevy_winit", "keyboard", "webgl2"] }

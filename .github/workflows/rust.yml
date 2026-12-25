@@ -48,7 +48,7 @@ jobs:
 
       - name: Install required packages
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt update && sudo apt install -y libasound2-dev libwayland-dev libxkbcommon-dev
+        run: sudo apt update && sudo apt install -y libasound2-dev
 
       - uses: actions-rs/cargo@v1
         with:
@@ -98,6 +98,7 @@ jobs:
           toolchain: stable
           target: wasm32-unknown-unknown
           override: true
+          components: clippy
 
       - uses: taiki-e/install-action@v2
         with:
@@ -106,3 +107,8 @@ jobs:
       - name: Build web client
         run: trunk build --release --locked
         working-directory: crates/web
+
+      - uses: actions-rs/cargo@v1
+        with:
+          command: clippy
+          args: --target wasm32-unknown-unknown -p ryg-web -- -D warnings

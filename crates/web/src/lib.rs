@@ -1,5 +1,7 @@
 //! The page that replaces the command line in a browser: lets the player pick files and options, and starts the game.
 
+#![cfg(target_arch = "wasm32")]
+
 mod files;
 
 use std::{
@@ -30,7 +32,8 @@ struct Page {
     selection: Cell<u32>,
 }
 
-fn main() {
+#[wasm_bindgen(start)]
+fn start() {
     ryg_app::init_logging();
 
     let page = Rc::new(Page::default());

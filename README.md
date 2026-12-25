@@ -15,7 +15,7 @@ A file can contain several charts, such as the difficulties of a song. No charts
 
 ## Desktop
 
-On Linux, building needs the development files of ALSA, Wayland and xkbcommon (`libasound2-dev libwayland-dev libxkbcommon-dev` on Ubuntu).
+On Linux, building needs the development files of ALSA (`libasound2-dev` on Ubuntu).
 
 ```sh
 cargo run --release -p ryg-cli -- song.bms

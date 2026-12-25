@@ -65,7 +65,7 @@ fn main() -> anyhow::Result<impl Termination> {
         soundfont,
     };
 
-    Ok(ryg_app::app(chart, options)?.run())
+    Ok(ryg_app::run(chart, options)?)
 }
 
 /// Reads `name`, a path relative to `directory` as written in a chart. Charts are downloaded content; as each component is

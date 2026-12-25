@@ -83,7 +83,7 @@ fn lane_x(song: &Song, lane: usize) -> f32 {
 
 pub fn spawn(mut commands: Commands, song: Res<Song>) {
     let lane_width = lane_width(&song);
-    for (lane, (_, key_name)) in song.keys.iter().enumerate() {
+    for (lane, key) in song.keys.iter().enumerate() {
         let x = lane_x(&song, lane);
         commands.spawn((
             DespawnOnExit(Screen::Playing),
@@ -104,7 +104,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         ));
         commands.spawn((
             DespawnOnExit(Screen::Playing),
-            Text2d::new(*key_name),
+            Text2d::new(key.label),
             TextFont::from_font_size(16.0),
             TextColor(Color::srgb(0.6, 0.6, 0.65)),
             Transform::from_xyz(x, (JUDGMENT_LINE + LANES_BOTTOM) / 2.0, TEXT_LAYER),
