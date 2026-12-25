@@ -107,7 +107,7 @@ pub fn load(data: &[u8]) -> Result<Vec<Chart>, Error> {
         title: score.title,
         artist: score.artist,
         name: format!("Level {}", u16::from(score.level) + 1),
-        level: Some(score.level.into()),
+        level: None,
         lane_count: LANE_COUNT,
         timing: Timing::new(midi::DEFAULT_BPM, &midi.tempos, &[]),
         notes,

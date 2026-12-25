@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn only_charts_of_the_same_music_share_a_row() {
+    fn only_bms_charts_of_the_same_song_share_a_row() {
         let mut songs = Songs::default();
         songs.add(vec![
             chart("a/1.bms", "Song", 8, 1),
@@ -301,16 +301,13 @@ mod tests {
             chart("b/1.bms", "Song", 8, 1),
             chart("v/1.vos", "Song", 7, 1),
             chart("v/2.vos", "Song", 7, 3),
-            chart("v/3.vos", "", 7, 1),
-            chart("v/4.vos", "", 7, 1),
+            chart("u/1.bms", "", 7, 1),
+            chart("u/2.bms", "", 7, 1),
             chart("o/1.ojn", "Song", 7, 1),
             chart("o/2.ojn", "Song", 7, 1),
         ]);
-        let mut other_tempo = chart("v/5.vos", "Song", 7, 1).info;
-        other_tempo.bpm = 90.0;
-        songs.add(vec![ListedChart::new("v/5.vos".into(), 0, other_tempo)]);
 
         let counts = (0..songs.song_count()).map(|song| songs.row(song).unwrap().chart_count);
-        assert_eq!(counts.collect::<Vec<_>>(), [1, 1, 2, 1, 1, 1, 1, 2, 1]);
+        assert_eq!(counts.collect::<Vec<_>>(), [1, 1, 2, 1, 1, 1, 1, 1, 1]);
     }
 }

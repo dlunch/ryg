@@ -29,8 +29,8 @@ and named in the log. Titles are shown with the fonts of the system; characters 
 What is found is kept in the cache directory of the user (`~/.cache/ryg` on Linux), so that later starts only read files that are new or have
 changed. It can be deleted at any time.
 
-A `.ojn` or `.pak` is a song with all its charts. `.bms` and `.vos` files are the charts of one song if they are in the same folder and have the
-same title, for BMS without a difficulty in brackets at its end, and for VOS also the same artist and tempo.
+Each file is a song with all its charts. Only BMS files share a row, if they are in the same folder and have the same title apart from a
+difficulty in brackets at its end.
 
 | Option | |
 | --- | --- |
