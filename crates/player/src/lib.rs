@@ -161,13 +161,7 @@ impl Player {
             while let Some(note) = self.front(lane) {
                 let NoteTime { start, end } = self.times[note];
                 match self.states[note] {
-                    NoteState::Pending if time > start + Judgment::Miss.window() => {
-                        self.judge(note, Judgment::Miss, None);
-                        if end.is_some() {
-                            self.judge(note, Judgment::Miss, None);
-                        }
-                        self.finish(lane, NoteState::Failed);
-                    }
+                    NoteState::Pending if time > start + Judgment::Miss.window() => self.miss(lane, note),
                     // Only the early side of a release is judged, so a key that is still down at the end has done all it can.
                     NoteState::Held if end.is_some_and(|end| time >= end) => {
                         self.judge(note, Judgment::Perfect, None);
@@ -183,6 +177,9 @@ impl Player {
         self.advance(input.time);
 
         let lane = usize::from(input.lane);
+        if input.kind == InputKind::Press {
+            self.pass_over_notes(lane, input.time);
+        }
         let Some(note) = self.front(lane) else {
             return;
         };
@@ -237,6 +234,28 @@ impl Player {
 
     pub fn tally(&self) -> &Tally {
         &self.tally
+    }
+
+    /// Misses the notes that a press at `time` is late for while it is a good hit of the note after them. Otherwise the presses
+    /// after a left out one would each be judged against the note before their own, until a gap in the lane.
+    fn pass_over_notes(&mut self, lane: usize, time: f64) {
+        let good = Judgment::Good.window();
+        while let &[note, next, ..] = &self.lanes[lane].notes[self.lanes[lane].front..]
+            && self.states[note] == NoteState::Pending
+            && time - self.times[note].start > good
+            && (time - self.times[next].start).abs() <= good
+        {
+            self.miss(lane, note);
+        }
+    }
+
+    /// Misses the pending note at the front of `lane`, for a hold its head and its end.
+    fn miss(&mut self, lane: usize, note: usize) {
+        self.judge(note, Judgment::Miss, None);
+        if self.times[note].end.is_some() {
+            self.judge(note, Judgment::Miss, None);
+        }
+        self.finish(lane, NoteState::Failed);
     }
 
     fn front(&self, lane: usize) -> Option<usize> {

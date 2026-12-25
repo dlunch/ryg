@@ -126,6 +126,47 @@ fn hit_note_sounds() {
     );
 }
 
+/// Notes on one lane, 100 ms apart.
+fn fast_notes() -> Chart {
+    let notes: Vec<_> = (0..10).map(|index| (0, 2.0 + 0.2 * f64::from(index), None)).collect();
+
+    chart(steady(), &notes)
+}
+
+#[test]
+fn leaving_out_a_fast_note_does_not_shift_the_presses_after_it() {
+    let mut player = Player::new(&fast_notes());
+
+    for index in (0..10).filter(|&index| index != 2) {
+        player.input(press(1.0 + 0.1 * f64::from(index), 0));
+    }
+
+    let events: Vec<_> = player.drain_events().collect();
+    let sounds: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Sound { note } => Some(*note),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sounds, [0, 1, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(player.note_states()[2], NoteState::Failed);
+    assert_eq!(player.tally().count(Judgment::Perfect), 9);
+    assert_eq!(player.tally().count(Judgment::Miss), 1);
+}
+
+#[test]
+fn steadily_late_presses_on_fast_notes_hit_their_own_notes() {
+    let mut player = Player::new(&fast_notes());
+
+    for index in 0..10 {
+        player.input(press(1.06 + 0.1 * f64::from(index), 0));
+    }
+
+    let expected: Vec<_> = (0..10).map(|note| (note, Judgment::Good)).collect();
+    assert_eq!(judgments(&mut player), expected);
+}
+
 #[test]
 fn hold_kept_to_its_end_is_judged_at_head_and_end() {
     let mut player = Player::new(&chart(steady(), &[(0, 2.0, Some(4.0))]));
