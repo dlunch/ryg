@@ -11,6 +11,8 @@ license = "MIT"
 encoding_rs = "0.8"
 midly = { version = "0.5", default-features = false, features = ["alloc"] }
 thiserror = "2"
+zerocopy = { version = "0.8", features = ["derive"] }
 
 ryg-bms = { path = "crates/bms" }
 ryg-chart = { path = "crates/chart" }
+ryg-o2jam = { path = "crates/o2jam" }
