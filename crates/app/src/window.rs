@@ -112,7 +112,7 @@ pub fn run(chart: ListedChart, load: LoadChart, options: Options) -> anyhow::Res
     };
     let fail = exit_on_failure(stage.clone());
     let add_choice = move |app: &mut App| {
-        // Not before the window is there, for the player to see the song from its countdown on.
+        // Not before the window is there, for the player to see the song from its start on.
         app.add_systems(Startup, move || loader.play(&chart, settings)).add_systems(Update, fail);
     };
     let exit = open_window(title, stage.clone(), false, Box::new(add_choice))?;

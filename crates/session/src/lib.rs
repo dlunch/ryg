@@ -10,11 +10,33 @@ use ryg_chart::{BgmAction, BgmEvent, Chart};
 use ryg_player::{Event, InputKind, Judgment, LaneInput, NoteState, Player, Tally};
 use web_time::Instant;
 
-/// Seconds counted down before a song.
-const COUNTDOWN: u32 = 3;
-/// Time from the end of the countdown to the start of the chart, which may begin with a note.
-const GET_READY: Duration = Duration::from_secs(1);
-const LEAD_IN: Duration = Duration::from_secs(COUNTDOWN as u64).saturating_add(GET_READY);
+/// What comes before the chart, which may begin with a note.
+#[derive(Clone, Copy)]
+struct LeadIn {
+    /// Seconds that are called out.
+    countdown: u32,
+    /// Seconds from there to the start of the chart.
+    get_ready: u32,
+}
+
+impl LeadIn {
+    /// Of a song that has been loaded, which the player has waited for.
+    const FIRST_RUN: Self = Self { countdown: 0, get_ready: 2 };
+    const RESTART: Self = Self { countdown: 3, get_ready: 1 };
+
+    fn duration(self) -> Duration {
+        Duration::from_secs((self.countdown + self.get_ready).into())
+    }
+
+    /// The number to call out at a time from the start of the chart.
+    fn count(self, time: f64) -> Option<u32> {
+        let left = -time - f64::from(self.get_ready);
+        // The sound takes a moment to come out, in which the time is before the lead-in.
+        let count = (left.ceil() as u32).min(self.countdown);
+
+        (count > 0).then_some(count)
+    }
+}
 
 /// Scroll speeds to choose from.
 pub const SPEEDS: RangeInclusive<f32> = 0.25..=10.0;
@@ -42,6 +64,7 @@ pub struct Session {
     chart: Arc<Chart>,
     player: Player,
     audio: Audio,
+    lead_in: LeadIn,
     /// Inputs still to be made when the game plays by itself.
     autoplay: Option<AutoplayInputs>,
     lanes: Vec<Lane>,
@@ -74,7 +97,7 @@ pub struct Judged {
 pub struct Frame {
     /// Seconds from the start of the chart, negative during the lead-in.
     pub time: f64,
-    /// The number to call out before the song, down to 1.
+    /// The number to call out before the song starts over, down to 1.
     pub countdown: Option<u32>,
     pub lanes: Vec<Lane>,
     /// By index into `Chart::notes`.
@@ -94,10 +117,12 @@ impl Session {
     /// instead of the built-in one.
     pub fn new(chart: Chart, soundfont: Option<&[u8]>, settings: Settings, autoplay: bool) -> Result<Self, ryg_audio::Error> {
         let chart = if autoplay { with_automatic_sounds(chart) } else { chart };
+        let lead_in = LeadIn::FIRST_RUN;
 
         Ok(Self {
             player: Player::new(&chart),
-            audio: Audio::new(&chart, soundfont, settings.volume, LEAD_IN)?,
+            audio: Audio::new(&chart, soundfont, settings.volume, lead_in.duration())?,
+            lead_in,
             autoplay: autoplay.then(|| autoplay_inputs(&chart)),
             lanes: vec![Lane::default(); chart.lane_count.into()],
             keys: vec![false; chart.lane_count.into()],
@@ -120,14 +145,15 @@ impl Session {
         self.audio.start()
     }
 
-    /// Starts the song over, as if nothing had been played. The settings stay.
+    /// Starts the song over after a countdown, as if nothing had been played. The settings stay.
     pub fn restart(&mut self) {
         self.player = Player::new(&self.chart);
         self.autoplay = self.is_autoplay().then(|| autoplay_inputs(&self.chart));
         self.lanes.fill(Lane::default());
         self.keys.fill(false);
         self.judged = None;
-        self.audio.restart(&self.chart);
+        self.lead_in = LeadIn::RESTART;
+        self.audio.restart(&self.chart, self.lead_in.duration());
         self.restarts += 1;
     }
 
@@ -176,7 +202,7 @@ impl Session {
 
         Frame {
             time,
-            countdown: countdown(time),
+            countdown: self.lead_in.count(time),
             lanes,
             note_states: self.player.note_states().to_vec(),
             judged: self.judged,
@@ -211,13 +237,6 @@ impl Session {
     }
 }
 
-fn countdown(time: f64) -> Option<u32> {
-    let left = -time - GET_READY.as_secs_f64();
-
-    // The sound takes a moment to come out, in which the time is before the lead-in.
-    (left > 0.0).then(|| (left.ceil() as u32).min(COUNTDOWN))
-}
-
 fn autoplay_inputs(chart: &Chart) -> AutoplayInputs {
     ryg_player::autoplay(chart).into_iter().peekable()
 }
@@ -245,4 +264,20 @@ fn with_automatic_sounds(mut chart: Chart) -> Chart {
     chart.bgm.sort_by(|a, b| a.beat.0.total_cmp(&b.beat.0));
 
     chart
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_down_before_a_restart_only() {
+        let times = [-4.1, -3.9, -2.5, -1.1, -0.9, 0.5];
+
+        assert_eq!(
+            times.map(|time| LeadIn::RESTART.count(time)),
+            [Some(3), Some(3), Some(2), Some(1), None, None]
+        );
+        assert_eq!(times.map(|time| LeadIn::FIRST_RUN.count(time)), [None; 6]);
+    }
 }

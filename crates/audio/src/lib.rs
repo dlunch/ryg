@@ -76,6 +76,7 @@ enum Request {
 pub struct Audio {
     stream: Stream,
     sample_rate: SampleRate,
+    /// Of the current run.
     lead_in: Duration,
     requests: Sender<Request>,
     run: u32,
@@ -171,11 +172,12 @@ impl Audio {
         self.request(Request::SetVolume(volume));
     }
 
-    /// Starts `chart`, which has to be the one given to `new`, over from its lead-in.
-    pub fn restart(&mut self, chart: &Chart) {
+    /// Starts `chart`, which has to be the one given to `new`, over after `lead_in`.
+    pub fn restart(&mut self, chart: &Chart, lead_in: Duration) {
         self.run += 1;
+        self.lead_in = lead_in;
         self.request(Request::Restart {
-            bgm: bgm(chart, self.lead_in, self.sample_rate),
+            bgm: bgm(chart, lead_in, self.sample_rate),
         });
     }
 
