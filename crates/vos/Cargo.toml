@@ -1,0 +1,13 @@
+[package]
+name = "ryg-vos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+encoding_rs = { workspace = true }
+midly = { workspace = true }
+thiserror = { workspace = true }
+zerocopy = { workspace = true }
+
+ryg-chart = { workspace = true }

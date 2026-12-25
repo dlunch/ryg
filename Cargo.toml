@@ -16,3 +16,4 @@ zerocopy = { version = "0.8", features = ["derive"] }
 ryg-bms = { path = "crates/bms" }
 ryg-chart = { path = "crates/chart" }
 ryg-o2jam = { path = "crates/o2jam" }
+ryg-vos = { path = "crates/vos" }
