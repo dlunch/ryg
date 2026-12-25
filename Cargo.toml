@@ -36,7 +36,7 @@ web-sys = "0.3"
 web-time = "1"
 winit = "0.30"
 x11-dl = "2.21"
-zerocopy = { version = "0.8", features = ["derive"] }
+zerocopy = { version = "0.8", features = ["derive", "std"] }
 
 ryg-app = { path = "crates/app" }
 ryg-audio = { path = "crates/audio" }

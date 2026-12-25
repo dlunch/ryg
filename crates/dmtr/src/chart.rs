@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use ryg_chart::{BgmAction, BgmEvent, Chart, Note, SampleId, Sound, Timing, VoiceId};
+use ryg_chart::{BgmAction, BgmEvent, Chart, ChartInfo, Note, SampleId, Sound, Timing, VoiceId};
 
 use crate::{
     Error,
@@ -29,6 +29,22 @@ type SoundFiles = HashMap<Vec<u8>, Arc<[u8]>>;
 
 pub fn load(pak: &Pak) -> Result<Vec<Chart>, Error> {
     let mut files = SoundFiles::new();
+
+    convert_patterns(pak, |directory, pattern| read_sounds(pak, directory, pattern, &mut files))
+}
+
+/// Describes the charts of a pak that has no sounds.
+pub fn scan(pak: &Pak) -> Result<Vec<ChartInfo>, Error> {
+    let charts = convert_patterns(pak, |_, _| Ok(HashMap::new()))?;
+
+    Ok(charts.iter().map(Chart::info).collect())
+}
+
+/// `read_sounds` returns the samples of a pattern, given the directory it is in.
+fn convert_patterns(
+    pak: &Pak,
+    mut read_sounds: impl FnMut(&[u8], &Pattern) -> Result<HashMap<SampleId, Arc<[u8]>>, Error>,
+) -> Result<Vec<Chart>, Error> {
     let mut charts = Vec::new();
     for tracks in KEY_MODES {
         for difficulty in DIFFICULTIES {
@@ -38,7 +54,7 @@ pub fn load(pak: &Pak) -> Result<Vec<Chart>, Error> {
                 let directory = &path[..path.iter().rposition(|byte| *byte == b'\\').map_or(0, |separator| separator + 1)];
                 let song = &entry.path[directory.len()..path.len() - suffix.len()];
                 let pattern = Pattern::parse(&entry.read()?)?;
-                let samples = read_sounds(pak, directory, &pattern, &mut files)?;
+                let samples = read_sounds(directory, &pattern)?;
                 let Arrangement { notes, bgm, timing } = arrange(&pattern, tracks, &samples);
 
                 charts.push(Chart {

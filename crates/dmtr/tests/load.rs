@@ -1,7 +1,7 @@
-use std::io::ErrorKind;
+use std::io::{Cursor, ErrorKind};
 
-use ryg_chart::{Beat, BgmAction, Chart, Sound, VoiceId};
-use ryg_dmtr::{Error, load};
+use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound, VoiceId};
+use ryg_dmtr::{Error, load, scan};
 
 #[expect(dead_code)]
 #[path = "../src/keys.rs"]
@@ -332,6 +332,38 @@ fn merges_patches_from_any_pak_of_the_song() {
 }
 
 #[test]
+fn scans_what_a_song_list_shows_without_the_sounds() {
+    let old = pattern(&[(3, note(0, 1, 127, 64, 6))]);
+    let new = pattern(&[(3, note(0, 1, 127, 64, 6)), (3, note(0, 1, 127, 64, 6)), (4, note(48, 1, 127, 64, 6))]);
+    let mut base = pak(&[
+        ("Song\\test\\SND\\test_ORG_NM_4KEY.pt", &old),
+        ("Song\\test\\SND\\Test_ORG_HD_8KEY.pt", &old),
+        ("Song\\test\\SND\\kick.ogg", KICK),
+    ]);
+    let patch = pak(&[("song\\test\\snd\\test_org_nm_4key.pt", &new)]);
+
+    let shown = |info: ChartInfo| (info.title, info.name, info.lane_count, info.note_count, info.bpm);
+    let expected = [("test", "4KEY NM", 4, 2), ("Test", "8KEY HD", 8, 1)]
+        .map(|(title, name, lane_count, note_count)| (title.to_owned(), name.to_owned(), lane_count, Some(note_count), 120.0));
+    let loaded = load_files(&[("Song_test.pak", &base), ("Song_test_0001.pak", &patch)]).unwrap();
+    assert_eq!(loaded.iter().map(|chart| shown(chart.info())).collect::<Vec<_>>(), expected);
+
+    // The sound is the last entry, in front of the directory.
+    let sound_end = base.len() - 24;
+    base[sound_end - 10] ^= 1;
+    let open_file = |name: &str| match name {
+        "Song_test_0001.pak" => Ok(Cursor::new(patch.as_slice())),
+        _ => Err(ErrorKind::NotFound.into()),
+    };
+    assert!(matches!(
+        load("Song_test.pak", &base, &|_| Err(ErrorKind::NotFound.into())),
+        Err(Error::Checksum(_))
+    ));
+    let scanned = scan("Song_test.pak", Cursor::new(base.as_slice()), &open_file).unwrap();
+    assert_eq!(scanned.into_iter().map(shown).collect::<Vec<_>>(), expected);
+}
+
+#[test]
 fn reports_unreadable_paks() {
     let load_pak = |pak: &[u8]| load_files(&[("Song_test.pak", pak)]);
     let pattern = pattern(&[(3, note(0, 1, 127, 64, 6))]);
@@ -344,7 +376,7 @@ fn reports_unreadable_paks() {
 
     let mut damaged = silent.clone();
     damaged[FIRST_ENTRY + ENTRY_HEADER_SIZE - 1] ^= 1;
-    assert!(matches!(load_pak(&damaged), Err(Error::UnreadableEntry(FIRST_ENTRY))));
+    assert!(matches!(load_pak(&damaged), Err(Error::UnreadableEntry(offset)) if offset == FIRST_ENTRY as u64));
     let mut damaged = silent;
     damaged[FIRST_ENTRY + ENTRY_HEADER_SIZE + 100] ^= 1;
     assert!(matches!(load_pak(&damaged), Err(Error::Checksum(_))));

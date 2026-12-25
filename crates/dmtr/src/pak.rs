@@ -1,6 +1,11 @@
 //! The XIP3 archive. Its directory entries are masked, and the first bytes of each file are encrypted with RSA over 55-bit moduli.
 
-use std::{collections::BTreeMap, iter, mem::size_of};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Seek, SeekFrom},
+    iter,
+    mem::size_of,
+};
 
 use zerocopy::{
     FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned,
@@ -28,14 +33,14 @@ struct Header {
 struct ShuffledRange([u8; 8]);
 
 impl ShuffledRange {
-    fn offset(&self) -> usize {
+    fn offset(&self) -> u32 {
         let [a, _, b, _, c, _, _, d] = self.0;
-        u32::from_le_bytes([a, b, c, d]) as usize
+        u32::from_le_bytes([a, b, c, d])
     }
 
-    fn size(&self) -> usize {
+    fn size(&self) -> u16 {
         let [_, _, _, high, _, low, _, _] = self.0;
-        u16::from_le_bytes([low, high]).into()
+        u16::from_le_bytes([low, high])
     }
 }
 
@@ -82,51 +87,60 @@ impl ShuffledSizes {
 
 /// The files of a song, gathered from its archives.
 #[derive(Default)]
-pub struct Pak<'a> {
+pub struct Pak {
     /// By lower-case path, as the game does not distinguish case.
-    entries: BTreeMap<Vec<u8>, Entry<'a>>,
+    entries: BTreeMap<Vec<u8>, Entry>,
 }
 
-pub struct Entry<'a> {
+pub struct Entry {
     pub path: Vec<u8>,
     size: usize,
     crc32: u32,
     key: u8,
-    data: &'a [u8],
+    data: Vec<u8>,
 }
 
-impl<'a> Pak<'a> {
-    /// Adds the entries of an archive, replacing those with the same path.
-    pub fn add(&mut self, file: &'a [u8]) -> Result<(), Error> {
-        let (header, _) = Header::ref_from_prefix(file).map_err(|_| Error::NotPak)?;
+impl Pak {
+    /// Adds the entries of an archive whose lower-case path `is_needed`, replacing those with the same path.
+    pub fn add(&mut self, file: &mut (impl Read + Seek), is_needed: impl Fn(&[u8]) -> bool) -> Result<(), Error> {
+        let header = Header::read_from_io(&mut *file)?;
         if header.signature != *b"XIP3" {
             return Err(Error::NotPak);
         }
-        let directory_offset = header.directory.offset();
-        let directory_size = header.directory.size();
-        let directory = file
-            .get(directory_offset..)
-            .and_then(|rest| rest.get(..directory_size))
-            .ok_or(Error::TruncatedPak)?;
-        let (directory, _) = Directory::read_from_prefix(&decrypt(directory, DIRECTORY_KEY)).map_err(|_| Error::TruncatedPak)?;
+        let directory_offset = u64::from(header.directory.offset());
+        let mut directory = vec![0; header.directory.size().into()];
+        file.seek(SeekFrom::Start(directory_offset))?;
+        file.read_exact(&mut directory)?;
+        let (directory, _) = Directory::read_from_prefix(&decrypt(&directory, DIRECTORY_KEY)).map_err(|_| Error::TruncatedPak)?;
 
-        let mut offset = directory.first_entry.get() as usize;
+        let mut offset = u64::from(directory.first_entry.get());
         for remaining in (1..=directory.entry_count.get()).rev() {
             if offset == directory_offset {
-                offset += directory_size;
+                offset += u64::from(header.directory.size());
             }
-            let rest = file.get(offset..).ok_or(Error::TruncatedPak)?;
-            let (mut header, body) = EntryHeader::read_from_prefix(rest).map_err(|_| Error::TruncatedPak)?;
+            file.seek(SeekFrom::Start(offset))?;
+            let mut header = EntryHeader::read_from_io(&mut *file)?;
             header.unmask(remaining as u8);
 
-            let data_offset = offset + size_of::<EntryHeader>();
-            if header.data_offset.get() as usize != data_offset {
+            let data_offset = offset + size_of::<EntryHeader>() as u64;
+            if u64::from(header.data_offset.get()) != data_offset {
                 return Err(Error::UnreadableEntry(offset));
             }
-            let data = body.get(..header.packed_size.get() as usize).ok_or(Error::TruncatedPak)?;
+            let packed_size = u64::from(header.packed_size.get());
+            offset = data_offset + packed_size;
+
             let path = header.name.split(|byte| *byte == 0).next().unwrap_or_default().to_vec();
+            let lowercase_path = path.to_ascii_lowercase();
+            if !is_needed(&lowercase_path) {
+                continue;
+            }
+            // The size is not to be trusted with an allocation before the data is there.
+            let mut data = Vec::new();
+            if file.take(packed_size).read_to_end(&mut data)? as u64 != packed_size {
+                return Err(Error::TruncatedPak);
+            }
             self.entries.insert(
-                path.to_ascii_lowercase(),
+                lowercase_path,
                 Entry {
                     path,
                     size: header.size.get() as usize,
@@ -135,17 +149,16 @@ impl<'a> Pak<'a> {
                     data,
                 },
             );
-            offset = data_offset + data.len();
         }
 
         Ok(())
     }
 
-    pub fn entries(&self) -> impl Iterator<Item = (&[u8], &Entry<'a>)> {
+    pub fn entries(&self) -> impl Iterator<Item = (&[u8], &Entry)> {
         self.entries.iter().map(|(path, entry)| (path.as_slice(), entry))
     }
 
-    pub fn entry(&self, lowercase_path: &[u8]) -> Option<&Entry<'a>> {
+    pub fn entry(&self, lowercase_path: &[u8]) -> Option<&Entry> {
         self.entries.get(lowercase_path)
     }
 }
@@ -160,9 +173,9 @@ impl EntryHeader {
     }
 }
 
-impl Entry<'_> {
+impl Entry {
     pub fn read(&self) -> Result<Vec<u8>, Error> {
-        let (sizes, body) = ShuffledSizes::ref_from_prefix(self.data).map_err(|_| Error::TruncatedPak)?;
+        let (sizes, body) = ShuffledSizes::ref_from_prefix(&self.data).map_err(|_| Error::TruncatedPak)?;
         let (encrypted, rest) = body.split_at_checked(sizes.encrypted()).ok_or(Error::TruncatedPak)?;
         let mut compressed = decrypt(encrypted, self.key);
         compressed.truncate(sizes.decrypted());
