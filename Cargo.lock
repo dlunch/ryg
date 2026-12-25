@@ -4857,6 +4857,7 @@ name = "ryg-chart"
 version = "0.1.0"
 dependencies = [
  "midly",
+ "ryg-animation",
 ]
 
 [[package]]

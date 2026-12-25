@@ -75,6 +75,8 @@ pub struct Picture {
     pub image: ImageId,
     /// In fractions of the image.
     pub part: Area,
+    /// Left out at the edges of what is seen of the part, in fractions of the image, for the filter not to reach what is beyond them.
+    pub margin: Vec2,
     pub filter: Filter,
 }
 
@@ -240,7 +242,11 @@ impl Layer {
             },
             Content::Pictures(pictures) => {
                 let picture = pictures[look.sequence.index_after(elapsed, pictures.len())?].as_ref()?;
-                let uv = pose.window.corners();
+                let seen = Area {
+                    origin: picture.part.origin + pose.window.origin * picture.part.size + picture.margin,
+                    size: pose.window.size * picture.part.size - 2.0 * picture.margin,
+                };
+                let uv = seen.corners();
                 Quad {
                     image: Some(picture.image),
                     filter: picture.filter,
@@ -248,7 +254,7 @@ impl Layer {
                     color,
                     corners: array::from_fn(|corner| Vertex {
                         position: pose.center + pose.angle.rotate(pose.corners[corner]),
-                        uv: picture.part.origin + uv[corner] * picture.part.size,
+                        uv: uv[corner],
                     }),
                 }
             }

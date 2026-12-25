@@ -181,6 +181,7 @@ pub fn load(data: &[u8], files: &HashMap<String, Arc<[u8]>>) -> Result<Vec<Chart
         bgm,
         bar_lines: source.measures,
         samples,
+        background: None,
     }])
 }
 

@@ -1,7 +1,7 @@
 //! The game window. The keyboard goes to the session on one path, and what the session tells about the song is drawn on another.
 
-#[cfg(not(target_arch = "wasm32"))]
 mod animation;
+mod background;
 mod key_bindings;
 #[cfg(target_arch = "wasm32")]
 mod keyboard;
@@ -35,10 +35,13 @@ use ryg_session::{Frame, Session};
 pub use ryg_session::{SPEEDS, Settings};
 use web_time::Instant;
 
-use crate::key_bindings::Key;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::loading::{Loading, LoadingSong};
 pub use crate::songs::ListedChart;
+use crate::{
+    animation::{DecodedAnimation, DrawableAnimation},
+    key_bindings::Key,
+};
 #[cfg(target_arch = "wasm32")]
 pub use crate::{
     key_bindings::for_list,
@@ -51,7 +54,7 @@ pub use crate::{
     window::{run, run_list},
 };
 
-const WINDOW_SIZE: Vec2 = Vec2::new(600.0, 720.0);
+const WINDOW_SIZE: Vec2 = Vec2::new(1280.0, 720.0);
 const BACKGROUND: Color = Color::srgb(0.03, 0.03, 0.05);
 /// Of texts that matter less than the ones next to them.
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +105,7 @@ struct Song {
     chart: Arc<Chart>,
     keys: &'static [Key],
     is_autoplay: bool,
+    background: Option<DrawableAnimation>,
 }
 
 /// The song as of the current frame. The session itself is out of reach for everything that draws.
@@ -117,6 +121,8 @@ pub fn init_logging() {
 pub struct Game {
     session: Session,
     keys: &'static [Key],
+    /// Until it is drawn.
+    background: Option<DecodedAnimation>,
 }
 
 /// What the player does.
@@ -136,12 +142,13 @@ enum Act {
 type Stage = Arc<Mutex<Act>>;
 
 impl Game {
-    /// Prepares `chart`, which takes long because its sounds are decoded.
+    /// Prepares `chart`, which takes long because its sounds and pictures are decoded.
     pub fn new(chart: Chart, options: &Options) -> Result<Self, Error> {
         let keys = key_bindings::for_lane_count(chart.lane_count).ok_or(Error::UnsupportedLaneCount(chart.lane_count))?;
+        let background = chart.background.clone().map(DecodedAnimation::new);
         let session = Session::new(chart, options.soundfont.as_deref(), options.settings, options.autoplay)?;
 
-        Ok(Self { session, keys })
+        Ok(Self { session, keys, background })
     }
 }
 
@@ -152,12 +159,13 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
         .insert_resource(ClearColor(BACKGROUND))
         .init_state::<Screen>()
         .add_systems(Startup, spawn_camera)
-        .add_systems(OnEnter(Screen::Playing), (playfield::spawn, lane_effects::spawn))
+        .add_systems(OnEnter(Screen::Playing), (playfield::spawn, lane_effects::spawn, background::spawn))
         .add_systems(OnEnter(Screen::Result), result_screen::spawn)
         .add_systems(PreUpdate, follow_stage(stage))
         .add_systems(
             Update,
             (
+                background::play,
                 playfield::spawn_notes,
                 playfield::spawn_bar_lines,
                 playfield::place_notes,
@@ -174,7 +182,6 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
                 .chain()
                 .run_if(in_state(Screen::Playing)),
         );
-    #[cfg(not(target_arch = "wasm32"))]
     animation::add_to(&mut app);
     // Queueing meshes after sprites may move a text behind its own shadow, https://github.com/bevyengine/bevy/issues/26706.
     // bevy 0.20.2 sets this order itself. The empty system stands between two systems of bevy to order them.
@@ -242,47 +249,51 @@ fn title_font() -> FontSource {
 
 /// Takes the `Snapshot`, and changes the screen when a song comes, starts over or goes.
 fn follow_stage(stage: Stage) -> impl System<In = (), Out = ()> {
-    let follow =
-        move |mut commands: Commands, snapshot: Option<ResMut<Snapshot>>, screen: Res<State<Screen>>, mut next_screen: ResMut<NextState<Screen>>| {
-            let mut stage = stage.lock().expect("a panic ends the game");
-            let game = match &mut *stage {
-                Act::Playing(game) => game,
-                #[cfg(not(target_arch = "wasm32"))]
-                Act::Loading(loading) => {
-                    if *screen != Screen::Loading {
-                        commands.insert_resource(LoadingSong(loading.clone()));
-                        next_screen.set(Screen::Loading);
-                    }
-                    return;
+    let follow = move |mut commands: Commands,
+                       mut images: ResMut<Assets<Image>>,
+                       snapshot: Option<ResMut<Snapshot>>,
+                       screen: Res<State<Screen>>,
+                       mut next_screen: ResMut<NextState<Screen>>| {
+        let mut stage = stage.lock().expect("a panic ends the game");
+        let game = match &mut *stage {
+            Act::Playing(game) => game,
+            #[cfg(not(target_arch = "wasm32"))]
+            Act::Loading(loading) => {
+                if *screen != Screen::Loading {
+                    commands.insert_resource(LoadingSong(loading.clone()));
+                    next_screen.set(Screen::Loading);
                 }
-                _ => {
-                    if *screen != Screen::List {
-                        commands.remove_resource::<Song>();
-                        next_screen.set(Screen::List);
-                    }
-                    return;
+                return;
+            }
+            _ => {
+                if *screen != Screen::List {
+                    commands.remove_resource::<Song>();
+                    next_screen.set(Screen::List);
                 }
-            };
-            let frame = game.session.frame(Instant::now());
-            match snapshot {
-                Some(mut snapshot) if matches!(**screen, Screen::Playing | Screen::Result) => {
-                    if frame.restarts != snapshot.restarts {
-                        // Enters the screen again, which clears it of what was there before.
-                        next_screen.set(Screen::Playing);
-                    }
-                    snapshot.0 = frame;
-                }
-                _ => {
-                    commands.insert_resource(Song {
-                        chart: game.session.chart().clone(),
-                        keys: game.keys,
-                        is_autoplay: game.session.is_autoplay(),
-                    });
-                    commands.insert_resource(Snapshot(frame));
-                    next_screen.set(Screen::Playing);
-                }
+                return;
             }
         };
+        let frame = game.session.frame(Instant::now());
+        match snapshot {
+            Some(mut snapshot) if matches!(**screen, Screen::Playing | Screen::Result) => {
+                if frame.restarts != snapshot.restarts {
+                    // Enters the screen again, which clears it of what was there before.
+                    next_screen.set(Screen::Playing);
+                }
+                snapshot.0 = frame;
+            }
+            _ => {
+                commands.insert_resource(Song {
+                    chart: game.session.chart().clone(),
+                    keys: game.keys,
+                    is_autoplay: game.session.is_autoplay(),
+                    background: game.background.take().map(|background| background.add_to(&mut images)),
+                });
+                commands.insert_resource(Snapshot(frame));
+                next_screen.set(Screen::Playing);
+            }
+        }
+    };
 
     IntoSystem::into_system(follow)
 }

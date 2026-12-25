@@ -23,7 +23,8 @@ use crate::{
 const PICTURE_AREA: Vec2 = Vec2::new(WINDOW_SIZE.x, 450.0);
 const TEXT_AREA: Vec2 = Vec2::new(560.0, 180.0);
 const TEXT_TOP: f32 = WINDOW_SIZE.y / 2.0 - PICTURE_AREA.y - 24.0;
-const HINT_Y: f32 = 30.0 - WINDOW_SIZE.y / 2.0;
+/// From the bottom left corner, where a scene leaves room.
+const HINT_MARGIN: f32 = 20.0;
 
 /// What a song has to be shown while it is loaded.
 pub enum Cover {
@@ -83,7 +84,7 @@ impl Loader {
                             return;
                         }
                     },
-                    Cover::Scene(scene) => DecodedCover::Scene(DecodedAnimation::new(scene)),
+                    Cover::Scene(scene) => DecodedCover::Scene(DecodedAnimation::new(scene.into())),
                 };
                 *loading.cover.lock().expect("nothing panics with it") = Some(cover);
             };
@@ -152,9 +153,10 @@ fn spawn(mut commands: Commands, song: Res<LoadingSong>) {
         });
     commands.spawn((
         DespawnOnExit(Screen::Loading),
-        Text2d::new("LOADING...  ESC TO LEAVE"),
+        Text2d::new("LOADING...\nESC TO LEAVE"),
+        Anchor::BOTTOM_LEFT,
         style(16.0, DETAIL_COLOR),
-        Transform::from_xyz(0.0, HINT_Y, 0.0),
+        Transform::from_translation((Vec2::splat(HINT_MARGIN) - WINDOW_SIZE / 2.0).extend(0.0)),
     ));
 }
 
@@ -184,9 +186,10 @@ fn show_cover(
             for description in descriptions {
                 commands.entity(description).despawn();
             }
+            let animation = scene.add_to(&mut images);
             commands.spawn((
                 DespawnOnExit(Screen::Loading),
-                scene.into_bundle(WINDOW_SIZE, &mut images, &mut meshes, &mut materials),
+                animation.play(0.0, WINDOW_SIZE, &mut images, &mut meshes, &mut materials),
             ));
         }
         None => {}

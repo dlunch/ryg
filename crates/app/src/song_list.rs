@@ -37,13 +37,13 @@ const ERROR_COLOR: Color = Color::srgb(1.0, 0.5, 0.45);
 
 // Left edges of the columns in the second line of a row.
 const ARTIST_X: f32 = MARGIN - WINDOW_SIZE.x / 2.0;
-const LEFT_ARROW_X: f32 = -118.0;
-const NAME_X: f32 = -100.0;
-const RIGHT_ARROW_X: f32 = 46.0;
-const POSITION_X: f32 = 66.0;
-const LANES_X: f32 = 110.0;
-const NOTES_X: f32 = 144.0;
-const BPM_X: f32 = 228.0;
+const LEFT_ARROW_X: f32 = RIGHT_EDGE - 408.0;
+const NAME_X: f32 = RIGHT_EDGE - 390.0;
+const RIGHT_ARROW_X: f32 = RIGHT_EDGE - 244.0;
+const POSITION_X: f32 = RIGHT_EDGE - 224.0;
+const LANES_X: f32 = RIGHT_EDGE - 180.0;
+const NOTES_X: f32 = RIGHT_EDGE - 146.0;
+const BPM_X: f32 = RIGHT_EDGE - 62.0;
 const RIGHT_EDGE: f32 = WINDOW_SIZE.x / 2.0 - MARGIN / 2.0;
 
 // Drawing order. Texts of any length are cut off by what is drawn over them.

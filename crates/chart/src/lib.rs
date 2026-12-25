@@ -8,6 +8,7 @@ pub use midly::{
     MidiMessage,
     num::{u4, u7},
 };
+use ryg_animation::Animation;
 
 pub use self::timing::{Beat, Timing};
 
@@ -30,6 +31,8 @@ pub struct Chart {
     pub bar_lines: Vec<Beat>,
     /// Audio file contents (wav, ogg, mp3, ...) by id; the container is detected from the bytes.
     pub samples: HashMap<SampleId, Arc<[u8]>>,
+    /// Runs along the song, from beat 0 on. Its time is that of the song.
+    pub background: Option<Arc<Animation>>,
 }
 
 /// What is shown of a chart before it is played.

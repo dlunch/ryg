@@ -156,15 +156,16 @@ impl RawPicture {
             part => part.map(f32::from),
         };
         let is_smooth = self.is_smooth != 0;
-        // Keeps out what is next to the part in the image, half a texel for the filter and half a texel as the game does.
-        let margin = if is_smooth { Vec2::ONE } else { Vec2::ZERO };
+        let half_texel = if is_smooth { Vec2::splat(0.5) } else { Vec2::ZERO };
 
         Some(Picture {
             image,
+            // The game leaves out half a texel at the edges of the part and again at those of what is seen of it.
             part: Area {
-                origin: (Vec2::new(left, top) + margin) / texture_size,
-                size: (Vec2::new(right - left, bottom - top) - 2.0 * margin) / texture_size,
+                origin: (Vec2::new(left, top) + half_texel) / texture_size,
+                size: (Vec2::new(right - left, bottom - top) - 2.0 * half_texel) / texture_size,
             },
+            margin: half_texel / texture_size,
             filter: if is_smooth { Filter::Linear } else { Filter::Nearest },
         })
     }

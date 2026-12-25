@@ -11,6 +11,8 @@ use ryg_session::{Judged, Settings};
 use crate::{Screen, Snapshot, Song, WINDOW_SIZE};
 
 const MARGIN: f32 = 20.0;
+/// For the score, however few lanes there are.
+const MIN_WIDTH: f32 = 320.0;
 /// Room above the lanes for the score.
 const HEADER_HEIGHT: f32 = 48.0;
 const LANES_TOP: f32 = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT;
@@ -99,17 +101,32 @@ pub struct Spawned {
     bar_lines: usize,
 }
 
+/// How much of the window the lanes take, with the score above them.
+pub fn width(song: &Song) -> f32 {
+    (lane_width(song) * song.keys.len() as f32 + 2.0 * MARGIN).max(MIN_WIDTH)
+}
+
+/// Middle of the lanes, which make room for the background.
+fn center_x(song: &Song) -> f32 {
+    if song.background.is_some() {
+        (width(song) - WINDOW_SIZE.x) / 2.0
+    } else {
+        0.0
+    }
+}
+
 pub fn lane_width(song: &Song) -> f32 {
     ((WINDOW_SIZE.x - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
 }
 
 /// Centre of a lane.
 pub fn lane_x(song: &Song, lane: usize) -> f32 {
-    (lane as f32 - (song.keys.len() - 1) as f32 / 2.0) * lane_width(song)
+    center_x(song) + (lane as f32 - (song.keys.len() - 1) as f32 / 2.0) * lane_width(song)
 }
 
 pub fn spawn(mut commands: Commands, song: Res<Song>) {
     commands.insert_resource(Spawned { notes: 0, bar_lines: 0 });
+    let center_x = center_x(&song);
     let lane_width = lane_width(&song);
     for (lane, key) in song.keys.iter().enumerate() {
         let x = lane_x(&song, lane);
@@ -131,9 +148,10 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         DespawnOnExit(Screen::Playing),
         Sprite::from_color(Color::srgb(0.9, 0.9, 0.95), Vec2::new(lane_width * song.keys.len() as f32, 3.0)),
         Anchor::TOP_CENTER,
-        Transform::from_xyz(0.0, JUDGMENT_LINE, JUDGMENT_LINE_LAYER),
+        Transform::from_xyz(center_x, JUDGMENT_LINE, JUDGMENT_LINE_LAYER),
     ));
 
+    let half_width = width(&song) / 2.0;
     let header_y = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT / 2.0;
     commands.spawn((
         DespawnOnExit(Screen::Playing),
@@ -141,7 +159,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         Text2d::default(),
         TextFont::from_font_size(24.0),
         Anchor::CENTER_LEFT,
-        Transform::from_xyz(MARGIN - WINDOW_SIZE.x / 2.0, header_y, TEXT_LAYER),
+        Transform::from_xyz(center_x - half_width + MARGIN, header_y, TEXT_LAYER),
     ));
     if song.is_autoplay {
         commands.spawn((
@@ -150,7 +168,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
             TextFont::from_font_size(16.0),
             TextColor(Color::srgb(0.6, 0.6, 0.65)),
             Anchor::CENTER_RIGHT,
-            Transform::from_xyz(WINDOW_SIZE.x / 2.0 - MARGIN, header_y, TEXT_LAYER),
+            Transform::from_xyz(center_x + half_width - MARGIN, header_y, TEXT_LAYER),
         ));
     }
     commands.spawn((
@@ -158,14 +176,15 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         SettingText,
         Text2d::default(),
         TextFont::from_font_size(20.0),
-        Transform::from_xyz(0.0, header_y, TEXT_LAYER),
+        Text2dShadow::default(),
+        Transform::from_xyz(center_x, LANES_TOP - 20.0, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
         CountdownText,
         Text2d::default(),
         TextFont::from_font_size(120.0),
-        Transform::from_xyz(0.0, LANES_CENTER, TEXT_LAYER),
+        Transform::from_xyz(center_x, LANES_CENTER, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
@@ -173,7 +192,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         Text2d::default(),
         TextFont::from_font_size(56.0),
         Text2dShadow::default(),
-        Transform::from_xyz(0.0, LANES_CENTER, TEXT_LAYER),
+        Transform::from_xyz(center_x, LANES_CENTER, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
@@ -181,7 +200,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         Text2d::default(),
         TextFont::from_font_size(32.0),
         Text2dShadow::default(),
-        Transform::from_xyz(0.0, LANES_CENTER - 60.0, TEXT_LAYER),
+        Transform::from_xyz(center_x, LANES_CENTER - 60.0, TEXT_LAYER),
     ));
     commands.spawn((
         DespawnOnExit(Screen::Playing),
@@ -189,7 +208,7 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
         Text2d::default(),
         TextFont::from_font_size(20.0),
         Text2dShadow::default(),
-        Transform::from_xyz(0.0, LANES_CENTER - 92.0, TEXT_LAYER),
+        Transform::from_xyz(center_x, LANES_CENTER - 92.0, TEXT_LAYER),
     ));
 }
 
@@ -220,7 +239,7 @@ pub fn spawn_bar_lines(mut commands: Commands, song: Res<Song>, snapshot: Res<Sn
             DespawnOnExit(Screen::Playing),
             BarLine(beat),
             Sprite::from_color(Color::srgb(0.30, 0.30, 0.36), Vec2::new(lane_width(&song) * song.keys.len() as f32, 1.0)),
-            Transform::from_xyz(0.0, LANES_TOP, BAR_LINE_LAYER),
+            Transform::from_xyz(center_x(&song), LANES_TOP, BAR_LINE_LAYER),
         ));
         spawned.bar_lines += 1;
     }

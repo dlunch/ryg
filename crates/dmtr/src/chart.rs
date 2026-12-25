@@ -5,10 +5,12 @@ use std::{
     sync::Arc,
 };
 
+use ryg_animation::Animation;
 use ryg_chart::{BgmAction, BgmEvent, Chart, ChartInfo, Note, SampleId, Sound, Timing, VoiceId};
+use tracing::warn;
 
 use crate::{
-    Error, directory,
+    Error, animation, directory,
     pak::{self, Pak},
     pattern::{Event, Pattern, Volume},
 };
@@ -27,20 +29,42 @@ const DIFFICULTIES: [&str; 4] = ["NM", "HD", "MX", "SC"];
 /// Sound files read so far, by lower-case path. The patterns of a song share most of them.
 type SoundFiles = HashMap<Vec<u8>, Arc<[u8]>>;
 
-pub fn load(pak: &Pak) -> Result<Vec<Chart>, Error> {
-    let mut files = SoundFiles::new();
-
-    convert_patterns(pak, |directory, pattern| read_sounds(pak, directory, pattern, &mut files))
+/// What a chart needs besides its pattern.
+#[derive(Default)]
+struct Media {
+    samples: HashMap<SampleId, Arc<[u8]>>,
+    background: Option<Arc<Animation>>,
 }
 
-/// Describes the charts of a pak that has no sounds.
+pub fn load(pak: &Pak) -> Result<Vec<Chart>, Error> {
+    let mut sound_files = SoundFiles::new();
+    // Neither the key mode nor the difficulty makes a difference to them.
+    let mut backgrounds = HashMap::new();
+
+    convert_patterns(pak, |file, pattern| {
+        let background = backgrounds.entry(file.background_path()).or_insert_with_key(|path| {
+            let background = animation::load(pak, path)
+                .inspect_err(|error| warn!("{} is left out: {error}", String::from_utf8_lossy(path)))
+                .ok()
+                .flatten();
+            background.map(Arc::new)
+        });
+
+        Ok(Media {
+            samples: read_sounds(pak, file.directory, pattern, &mut sound_files)?,
+            background: background.clone(),
+        })
+    })
+}
+
+/// Describes the charts of a pak that has nothing but patterns.
 pub fn scan(pak: &Pak) -> Result<Vec<ChartInfo>, Error> {
-    let charts = convert_patterns(pak, |_, _| Ok(HashMap::new()))?;
+    let charts = convert_patterns(pak, |_, _| Ok(Media::default()))?;
 
     Ok(charts.iter().map(Chart::info).collect())
 }
 
-/// The file of a playable pattern. Only its name tells the key mode and the difficulty.
+/// The file `<song>_org_<difficulty>_<key mode>key.pt` of a playable pattern.
 pub struct PatternFile<'a> {
     lanes: &'static [usize],
     difficulty: &'static str,
@@ -71,23 +95,27 @@ pub fn pattern_files(pak: &Pak) -> impl Iterator<Item = PatternFile<'_>> {
 }
 
 impl PatternFile<'_> {
-    /// In the directory `BGA` next to the one of the patterns and the sounds.
     pub fn loading_scene_path(&self) -> Vec<u8> {
-        let name = format!("bga\\{}_loading.vcq", self.difficulty.to_ascii_lowercase());
+        self.timeline_path(&[self.difficulty.as_bytes(), b"_loading"].concat())
+    }
 
-        [directory(&self.directory[..self.directory.len().saturating_sub(1)]), name.as_bytes()].concat()
+    fn background_path(&self) -> Vec<u8> {
+        self.timeline_path(&[self.song, b"_org"].concat())
+    }
+
+    /// Timelines are in the directory `BGA` next to the one of the patterns and the sounds.
+    fn timeline_path(&self, name: &[u8]) -> Vec<u8> {
+        let parent = directory(&self.directory[..self.directory.len().saturating_sub(1)]);
+
+        [parent, b"bga\\", name, b".vcq"].concat().to_ascii_lowercase()
     }
 }
 
-/// `read_sounds` returns the samples of a pattern, given the directory it is in.
-fn convert_patterns(
-    pak: &Pak,
-    mut read_sounds: impl FnMut(&[u8], &Pattern) -> Result<HashMap<SampleId, Arc<[u8]>>, Error>,
-) -> Result<Vec<Chart>, Error> {
+fn convert_patterns(pak: &Pak, mut read_media: impl FnMut(&PatternFile, &Pattern) -> Result<Media, Error>) -> Result<Vec<Chart>, Error> {
     let mut charts = Vec::new();
     for file in pattern_files(pak) {
         let pattern = Pattern::parse(&file.entry.read()?)?;
-        let samples = read_sounds(file.directory, &pattern)?;
+        let Media { samples, background } = read_media(&file, &pattern)?;
         let Arrangement { notes, bgm, timing } = arrange(&pattern, file.lanes, &samples);
 
         charts.push(Chart {
@@ -101,6 +129,7 @@ fn convert_patterns(
             bgm,
             bar_lines: pattern.bar_lines,
             samples,
+            background,
         });
     }
 

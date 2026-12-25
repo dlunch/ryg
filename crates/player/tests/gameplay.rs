@@ -24,6 +24,7 @@ fn chart(timing: Timing, notes: &[(u8, f64, Option<f64>)]) -> Chart {
         bgm: Vec::new(),
         bar_lines: Vec::new(),
         samples: HashMap::new(),
+        background: None,
     }
 }
 

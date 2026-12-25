@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 midly = { workspace = true }
+
+ryg-animation = { workspace = true }

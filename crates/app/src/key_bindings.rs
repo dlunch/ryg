@@ -107,7 +107,7 @@ pub fn for_list(code: &Code, is_repeat: bool) -> Option<ListInput> {
 
 /// Passes a key that went down or up at `at` on to the session.
 pub fn handle_key(game: &mut Game, code: &Code, kind: InputKind, at: Instant) {
-    let Game { session, keys } = game;
+    let Game { session, keys, .. } = game;
     if let Some(lane) = keys.iter().position(|key| key.code == code) {
         session.input(lane as u8, kind, at);
         return;

@@ -73,7 +73,8 @@ These are positions on a US keyboard, whatever layout is in use. `Esc` leaves th
 | `Enter` | Play |
 | `Esc` | Quit the desktop program |
 
-While a song is loaded, its picture is shown if it has one, and `Esc` leaves it.
+While a song is loaded, its picture is shown if it has one, and `Esc` leaves it. The loading scene of a DJMax Trilogy song is shown in the desktop
+program only. The background animation of such a song runs beside the lanes, unless it is a video.
 
 | During a song | |
 | --- | --- |

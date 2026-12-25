@@ -28,8 +28,8 @@ use bevy::{
 use image::{ImageReader, ImageResult, Limits};
 use ryg_animation::{Animation, Blend, Factor, Filter, Quad};
 
-/// In pixels. Textures may be this large wherever wgpu runs on a desktop.
-const MAX_PICTURE_SIZE: u32 = 8192;
+/// In pixels. Textures may be this large wherever wgpu runs on a desktop, and in every browser with WebGL 2.
+const MAX_PICTURE_SIZE: u32 = if cfg!(target_arch = "wasm32") { 2048 } else { 8192 };
 
 /// Colors as in image files.
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -53,45 +53,60 @@ pub fn decode(data: &[u8], is_srgb: bool) -> ImageResult<Image> {
 
 /// An animation whose pictures are ready to be drawn.
 pub struct DecodedAnimation {
-    animation: Animation,
+    animation: Arc<Animation>,
     /// `None` for those that cannot be decoded.
     images: Vec<Option<Image>>,
 }
 
 impl DecodedAnimation {
     /// Takes long.
-    pub fn new(mut animation: Animation) -> Self {
-        let decode = |data: Arc<[u8]>| {
-            decode(&data, false)
+    pub fn new(animation: Arc<Animation>) -> Self {
+        let decode = |data: &Arc<[u8]>| {
+            decode(data, false)
                 .inspect_err(|error| warn!("a picture of an animation is left out: {error}"))
                 .ok()
         };
-        let images = animation.images.drain(..).map(decode).collect();
+        let images = animation.images.iter().map(decode).collect();
 
         Self { animation, images }
     }
 
-    /// Shows the animation as large as fits into `area`.
-    pub fn into_bundle(
-        self,
+    pub fn add_to(self, images: &mut Assets<Image>) -> DrawableAnimation {
+        DrawableAnimation {
+            animation: self.animation,
+            images: self.images.into_iter().map(|image| image.map(|image| images.add(image))).collect(),
+        }
+    }
+}
+
+/// An animation whose pictures are where they are drawn from.
+#[derive(Clone)]
+pub struct DrawableAnimation {
+    animation: Arc<Animation>,
+    images: Arc<[Option<Handle<Image>>]>,
+}
+
+impl DrawableAnimation {
+    /// Shows the animation from `time` on, as large as fits into `area`.
+    pub fn play(
+        &self,
+        time: f64,
         area: Vec2,
         images: &mut Assets<Image>,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<AnimationMaterial>,
-    ) -> impl Bundle {
+    ) -> impl Bundle + use<> {
         let stage = self.animation.stage;
         let mut target = Image::new_target_texture(stage.x as u32, stage.y as u32, FORMAT, None);
         target.asset_usage = RenderAssetUsages::RENDER_WORLD;
         let target = images.add(target);
-        let playback = Playback {
-            time: 0.0,
-            animation: self.animation,
-            images: self.images.into_iter().map(|image| image.map(|image| images.add(image))).collect(),
-            target: target.clone(),
-        };
 
         (
-            playback,
+            Playback {
+                time,
+                animation: self.clone(),
+                target: target.clone(),
+            },
             Mesh2d(meshes.add(Rectangle::from_size(stage * (area / stage).min_element()))),
             MeshMaterial2d(materials.add(AnimationMaterial { image: target })),
         )
@@ -103,8 +118,7 @@ impl DecodedAnimation {
 pub struct Playback {
     /// In seconds.
     pub time: f64,
-    animation: Animation,
-    images: Vec<Option<Handle<Image>>>,
+    animation: DrawableAnimation,
     target: Handle<Image>,
 }
 
@@ -240,12 +254,12 @@ fn extract(playback: Extract<Option<Single<&Playback>>>, mut drawing: ResMut<Dra
     drawing.vertices.clear();
     let Some(playback) = &*playback else { return };
 
-    let stage = playback.animation.stage;
-    for quad in playback.animation.quads_at(playback.time) {
+    let DrawableAnimation { animation, images } = &playback.animation;
+    for quad in animation.quads_at(playback.time) {
         let image = match quad.image {
             // White.
             None => AssetId::default(),
-            Some(image) => match &playback.images[image.0] {
+            Some(image) => match &images[image.0] {
                 Some(image) => image.id(),
                 None => continue,
             },
@@ -255,7 +269,7 @@ fn extract(playback: Extract<Option<Single<&Playback>>>, mut drawing: ResMut<Dra
             filter: quad.filter,
             blend: quad.blend,
         });
-        drawing.vertices.extend(vertices(&quad, stage));
+        drawing.vertices.extend(vertices(&quad, animation.stage));
     }
 }
 

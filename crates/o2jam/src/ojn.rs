@@ -307,6 +307,7 @@ impl<'a> Song<'a> {
             bgm,
             bar_lines,
             samples: samples.clone(),
+            background: None,
         })
     }
 }

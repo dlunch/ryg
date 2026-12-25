@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io::Cursor};
+use std::{collections::HashMap, io::Cursor, sync::Arc};
 
 use ryg_chart::{Beat, BgmAction, Chart, ChartInfo, Sound, VoiceId};
 use ryg_dmtr::{Error, load, other_paks, scan};
@@ -255,6 +255,24 @@ fn merges_patches_from_any_pak_of_the_song() {
 
     let without_base = load_files(&[files[1]]);
     assert!(matches!(without_base, Err(Error::MissingPak(name)) if name == "Song_test.pak"));
+}
+
+#[test]
+fn charts_of_a_song_share_its_background() {
+    let pattern = pattern(&[]);
+    let timeline = [&b"VCQF\x00\x02\x00\x00"[..], &[0; 80]].concat();
+    let load = |timeline: &[u8]| {
+        load_patterns(&[
+            ("Song\\test\\SND\\Test_ORG_NM_4KEY.pt", &pattern),
+            ("Song\\test\\SND\\test_ORG_HD_8KEY.pt", &pattern),
+            ("Song\\test\\BGA\\Test_Org.vcq", timeline),
+        ])
+    };
+
+    let charts = load(&timeline);
+    let backgrounds: Vec<_> = charts.iter().map(|chart| chart.background.as_ref().unwrap()).collect();
+    assert!(Arc::ptr_eq(backgrounds[0], backgrounds[1]));
+    assert!(load(&timeline[..87]).iter().all(|chart| chart.background.is_none()));
 }
 
 #[test]

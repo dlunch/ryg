@@ -13,6 +13,7 @@ fn layer(picture_count: usize, sequence: Sequence) -> Layer {
     let picture = |image| Picture {
         image: ImageId(image),
         part: Area::WHOLE,
+        margin: Vec2::ZERO,
         filter: Filter::Linear,
     };
 

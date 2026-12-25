@@ -114,5 +114,6 @@ pub fn load(data: &[u8]) -> Result<Vec<Chart>, Error> {
         bgm,
         bar_lines,
         samples: HashMap::new(),
+        background: None,
     }])
 }
