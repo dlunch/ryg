@@ -14,13 +14,13 @@ const MARGIN: f32 = 20.0;
 /// Room above the lanes for the score.
 const HEADER_HEIGHT: f32 = 48.0;
 const LANES_TOP: f32 = WINDOW_SIZE.y / 2.0 - HEADER_HEIGHT;
-const LANES_BOTTOM: f32 = -WINDOW_SIZE.y / 2.0;
+pub const LANES_BOTTOM: f32 = -WINDOW_SIZE.y / 2.0;
 /// Where notes are to be hit.
-const JUDGMENT_LINE: f32 = LANES_BOTTOM + 100.0;
+pub const JUDGMENT_LINE: f32 = LANES_BOTTOM + 100.0;
 /// Middle of what is above the judgment line.
 const LANES_CENTER: f32 = (LANES_TOP + JUDGMENT_LINE) / 2.0;
 const MAX_LANE_WIDTH: f32 = 64.0;
-const LANE_GAP: f32 = 2.0;
+pub const LANE_GAP: f32 = 2.0;
 const NOTE_HEIGHT: f32 = 14.0;
 
 /// Beats in view above the judgment line at normal speed: one 4/4 measure, as in the arcade games.
@@ -28,20 +28,23 @@ const VISIBLE_BEATS: f64 = 4.0;
 
 /// Seconds a judgment stays on the screen.
 const JUDGMENT_DURATION: f64 = 0.5;
+/// Seconds in which a new judgment shrinks to its size.
+const JUDGMENT_POP_DURATION: f64 = 0.1;
 
 /// How long a changed setting stays on the screen.
 const SETTING_DURATION: Duration = Duration::from_secs(1);
 
 // Drawing order.
 const LANE_LAYER: f32 = 0.0;
-const LIGHT_LAYER: f32 = 1.0;
+pub const LIGHT_LAYER: f32 = 1.0;
 const BAR_LINE_LAYER: f32 = 2.0;
 const NOTE_LAYER: f32 = 3.0;
 const JUDGMENT_LINE_LAYER: f32 = 4.0;
-const TEXT_LAYER: f32 = 5.0;
+pub const BURST_LAYER: f32 = 5.0;
+const TEXT_LAYER: f32 = 6.0;
 
 const LANE_COLORS: [Color; 2] = [Color::srgb(0.09, 0.09, 0.13), Color::srgb(0.12, 0.12, 0.17)];
-const NOTE_COLORS: [Color; 2] = [Color::srgb(0.25, 0.75, 0.70), Color::srgb(0.95, 0.70, 0.30)];
+pub const NOTE_COLORS: [Color; 2] = [Color::srgb(0.25, 0.75, 0.70), Color::srgb(0.95, 0.70, 0.30)];
 const FAILED_NOTE_COLOR: Color = Color::srgb(0.30, 0.30, 0.34);
 
 /// Where the beats of the song are on the screen at the moment.
@@ -65,14 +68,10 @@ impl Scroll {
 
 /// Index into `Chart::notes`.
 #[derive(Component)]
-pub struct FallingNote(usize);
+pub struct FallingNote(pub usize);
 
 #[derive(Component)]
 pub struct BarLine(Beat);
-
-/// Lights up when the key of the lane is pressed.
-#[derive(Component)]
-pub struct LaneLight(usize);
 
 #[derive(Component)]
 pub struct ScoreText;
@@ -100,12 +99,12 @@ pub struct Spawned {
     bar_lines: usize,
 }
 
-fn lane_width(song: &Song) -> f32 {
+pub fn lane_width(song: &Song) -> f32 {
     ((WINDOW_SIZE.x - 2.0 * MARGIN) / song.keys.len() as f32).min(MAX_LANE_WIDTH)
 }
 
 /// Centre of a lane.
-fn lane_x(song: &Song, lane: usize) -> f32 {
+pub fn lane_x(song: &Song, lane: usize) -> f32 {
     (lane as f32 - (song.keys.len() - 1) as f32 / 2.0) * lane_width(song)
 }
 
@@ -119,17 +118,6 @@ pub fn spawn(mut commands: Commands, song: Res<Song>) {
             Sprite::from_color(LANE_COLORS[lane % 2], Vec2::new(lane_width - LANE_GAP, LANES_TOP - LANES_BOTTOM)),
             Anchor::BOTTOM_CENTER,
             Transform::from_xyz(x, LANES_BOTTOM, LANE_LAYER),
-        ));
-        commands.spawn((
-            DespawnOnExit(Screen::Playing),
-            LaneLight(lane),
-            Sprite::from_color(
-                Color::srgba(1.0, 1.0, 1.0, 0.03),
-                Vec2::new(lane_width - LANE_GAP, LANES_TOP - LANES_BOTTOM),
-            ),
-            Anchor::BOTTOM_CENTER,
-            Transform::from_xyz(x, LANES_BOTTOM, LIGHT_LAYER),
-            Visibility::Hidden,
         ));
         commands.spawn((
             DespawnOnExit(Screen::Playing),
@@ -257,7 +245,10 @@ pub fn place_notes(
 
         match state {
             // What is left of the hold stands on the judgment line.
-            NoteState::Held => bottom = bottom.max(JUDGMENT_LINE),
+            NoteState::Held => {
+                bottom = bottom.max(JUDGMENT_LINE);
+                sprite.color = NOTE_COLORS[usize::from(note.lane) % 2].mix(&Color::WHITE, 0.4);
+            }
             NoteState::Failed => sprite.color = FAILED_NOTE_COLOR,
             NoteState::Pending | NoteState::Cleared => {}
         }
@@ -285,16 +276,6 @@ pub fn place_bar_lines(
     }
 }
 
-pub fn light_lanes(snapshot: Res<Snapshot>, mut lights: Query<(&LaneLight, &mut Visibility)>) {
-    for (&LaneLight(lane), mut visibility) in &mut lights {
-        visibility.set_if_neq(if snapshot.lit_lanes[lane] {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
 pub fn show_countdown(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<CountdownText>>) {
     let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
     text.set_if_neq(snapshot.countdown.map(|count| count.to_string()).unwrap_or_default());
@@ -311,8 +292,8 @@ pub fn show_combo(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ComboT
     text.set_if_neq(if combo > 0 { combo.to_string() } else { String::new() });
 }
 
-pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor), With<JudgmentText>>) {
-    let (text, mut color) = text.into_inner();
+pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor, &mut Transform), With<JudgmentText>>) {
+    let (text, mut color, mut transform) = text.into_inner();
     let mut text = text.map_unchanged(|text| &mut text.0);
     let Some(judged) = recent_judgment(&snapshot) else {
         text.set_if_neq(String::new());
@@ -320,6 +301,8 @@ pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut Te
     };
     text.set_if_neq(judgment_name(judged.judgment));
     color.set_if_neq(TextColor(judgment_color(judged.judgment)));
+    let pop = 1.0 - ((snapshot.time - judged.time) / JUDGMENT_POP_DURATION).clamp(0.0, 1.0);
+    transform.scale = Vec3::splat(1.0 + 0.35 * pop as f32);
 }
 
 pub fn show_offset(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor), With<OffsetText>>) {
@@ -373,7 +356,7 @@ pub fn judgment_name(judgment: Judgment) -> String {
     format!("{judgment:?}").to_uppercase()
 }
 
-fn judgment_color(judgment: Judgment) -> Color {
+pub fn judgment_color(judgment: Judgment) -> Color {
     match judgment {
         Judgment::Perfect => Color::srgb(0.55, 0.95, 0.90),
         Judgment::Great => Color::srgb(0.55, 0.90, 0.50),

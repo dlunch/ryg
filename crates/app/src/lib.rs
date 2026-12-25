@@ -3,6 +3,7 @@
 mod key_bindings;
 #[cfg(target_arch = "wasm32")]
 mod keyboard;
+mod lane_effects;
 #[cfg(target_os = "macos")]
 mod main_thread;
 mod playfield;
@@ -116,7 +117,7 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
         .insert_resource(ClearColor(BACKGROUND))
         .init_state::<Screen>()
         .add_systems(Startup, (spawn_camera, start(stage.clone())))
-        .add_systems(OnEnter(Screen::Playing), playfield::spawn)
+        .add_systems(OnEnter(Screen::Playing), (playfield::spawn, lane_effects::spawn))
         .add_systems(OnEnter(Screen::Result), result_screen::spawn)
         .add_systems(PreUpdate, follow_stage(stage))
         .add_systems(
@@ -126,7 +127,7 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
                 playfield::spawn_bar_lines,
                 playfield::place_notes,
                 playfield::place_bar_lines,
-                playfield::light_lanes,
+                lane_effects::show,
                 playfield::show_countdown,
                 playfield::show_score,
                 playfield::show_combo,

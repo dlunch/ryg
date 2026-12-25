@@ -45,16 +45,20 @@ pub struct Session {
     /// Inputs still to be made when the game plays by itself.
     autoplay: Option<AutoplayInputs>,
     lanes: Vec<Lane>,
+    /// Whether the key of each lane is down.
+    keys: Vec<bool>,
     judged: Option<Judged>,
     settings: Settings,
     restarts: u32,
 }
 
+/// What there is to see of a lane apart from its notes.
 #[derive(Clone, Copy, Default)]
-struct Lane {
-    is_down: bool,
-    /// Whether the key has gone down since the last frame, to show it even if it is up again.
-    was_pressed: bool,
+pub struct Lane {
+    /// Whether the key is down, or has been since the last frame.
+    pub is_lit: bool,
+    /// The latest judgment of its notes.
+    pub judged: Option<Judged>,
 }
 
 #[derive(Clone, Copy)]
@@ -72,11 +76,10 @@ pub struct Frame {
     pub time: f64,
     /// The number to call out before the song, down to 1.
     pub countdown: Option<u32>,
-    /// Whether the key of each lane is down, or has been since the last frame.
-    pub lit_lanes: Vec<bool>,
+    pub lanes: Vec<Lane>,
     /// By index into `Chart::notes`.
     pub note_states: Vec<NoteState>,
-    /// The latest judgment.
+    /// The latest judgment of all lanes.
     pub judged: Option<Judged>,
     pub tally: Tally,
     pub settings: Settings,
@@ -97,6 +100,7 @@ impl Session {
             audio: Audio::new(&chart, soundfont, settings.volume, LEAD_IN)?,
             autoplay: autoplay.then(|| autoplay_inputs(&chart)),
             lanes: vec![Lane::default(); chart.lane_count.into()],
+            keys: vec![false; chart.lane_count.into()],
             judged: None,
             settings,
             restarts: 0,
@@ -121,6 +125,7 @@ impl Session {
         self.player = Player::new(&self.chart);
         self.autoplay = self.is_autoplay().then(|| autoplay_inputs(&self.chart));
         self.lanes.fill(Lane::default());
+        self.keys.fill(false);
         self.judged = None;
         self.audio.restart(&self.chart);
         self.restarts += 1;
@@ -164,14 +169,15 @@ impl Session {
         self.player.advance(time);
         self.handle_events(time);
 
+        let lanes = self.lanes.clone();
+        for (lane, &is_down) in self.lanes.iter_mut().zip(&self.keys) {
+            lane.is_lit = is_down;
+        }
+
         Frame {
             time,
             countdown: countdown(time),
-            lit_lanes: self
-                .lanes
-                .iter_mut()
-                .map(|lane| std::mem::take(&mut lane.was_pressed) || lane.is_down)
-                .collect(),
+            lanes,
             note_states: self.player.note_states().to_vec(),
             judged: self.judged,
             tally: self.player.tally().clone(),
@@ -182,9 +188,9 @@ impl Session {
     }
 
     fn play(&mut self, input: LaneInput) {
-        let lane = &mut self.lanes[usize::from(input.lane)];
-        lane.is_down = input.kind == InputKind::Press;
-        lane.was_pressed |= lane.is_down;
+        let is_down = input.kind == InputKind::Press;
+        self.keys[usize::from(input.lane)] = is_down;
+        self.lanes[usize::from(input.lane)].is_lit |= is_down;
 
         self.player.input(input);
         self.handle_events(input.time);
@@ -193,7 +199,11 @@ impl Session {
     fn handle_events(&mut self, time: f64) {
         for event in self.player.drain_events() {
             match event {
-                Event::Judged { judgment, offset, .. } => self.judged = Some(Judged { judgment, offset, time }),
+                Event::Judged { note, judgment, offset } => {
+                    let judged = Some(Judged { judgment, offset, time });
+                    self.lanes[usize::from(self.chart.notes[note].lane)].judged = judged;
+                    self.judged = judged;
+                }
                 Event::Sound { note } => self.audio.play(&self.chart.notes[note], &self.chart.timing),
                 Event::SoundCut { note } => self.audio.cut(&self.chart.notes[note]),
             }
