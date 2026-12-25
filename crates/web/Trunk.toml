@@ -1,0 +1,3 @@
+[build]
+# Relative, so that the built page works from any directory of any static host.
+public_url = "./"

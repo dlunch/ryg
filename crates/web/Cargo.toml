@@ -1,0 +1,28 @@
+[package]
+name = "ryg-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+bevy = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Document",
+    "Event",
+    "File",
+    "FileList",
+    "HtmlElement",
+    "HtmlFieldSetElement",
+    "HtmlInputElement",
+    "HtmlOptionElement",
+    "HtmlSelectElement",
+    "Window",
+] }
+
+ryg-app = { workspace = true }
+ryg-chart = { workspace = true }
+ryg-loader = { workspace = true }

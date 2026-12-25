@@ -21,11 +21,13 @@ impl Sub for Beat {
 }
 
 /// Maps between beats and seconds through the chart's tempo changes and stops.
+#[derive(Clone)]
 pub struct Timing {
     segments: Vec<Segment>,
 }
 
 /// The song reaches `beat` at `time`, stays there for `stop` seconds, then advances at `bpm`.
+#[derive(Clone)]
 struct Segment {
     beat: f64,
     time: f64,

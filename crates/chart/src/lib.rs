@@ -11,6 +11,7 @@ pub use midly::{
 
 pub use self::timing::{Beat, Timing};
 
+#[derive(Clone)]
 pub struct Chart {
     pub title: String,
     pub artist: String,
@@ -46,6 +47,7 @@ pub struct SampleId(pub u32);
 pub struct VoiceId(pub u32);
 
 /// A note the player has to hit.
+#[derive(Clone)]
 pub struct Note {
     pub lane: u8,
     pub beat: Beat,
@@ -56,11 +58,13 @@ pub struct Note {
 }
 
 /// Something that happens by itself when the song reaches `beat`.
+#[derive(Clone)]
 pub struct BgmEvent {
     pub beat: Beat,
     pub action: BgmAction,
 }
 
+#[derive(Clone)]
 pub enum BgmAction {
     Play(Sound),
     /// Channel state change (program, controller, pitch bend, ...) for the MIDI synthesizer.

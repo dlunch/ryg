@@ -1,0 +1,91 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  background: #08080d;
+  color: #d8d8e0;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+/* The game: a scroll bar would take space from it. */
+canvas {
+  display: block;
+  outline: none;
+}
+
+main {
+  box-sizing: border-box;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+h1,
+h2 {
+  margin: 0;
+  line-height: 1.2;
+}
+
+h2 {
+  grid-column: 1 / -1;
+  font-size: 1.1rem;
+}
+
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+section {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.75rem 1rem;
+  align-items: center;
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid #2c2c3a;
+  border-radius: 0.5rem;
+}
+
+.hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #9c9caa;
+  font-size: 0.9rem;
+}
+
+input,
+select,
+button {
+  font: inherit;
+}
+
+input[type="checkbox"] {
+  justify-self: start;
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+button {
+  padding: 0.5rem 2rem;
+}
+
+:focus-visible {
+  outline: 2px solid #7aa8ff;
+  outline-offset: 2px;
+}
+
+#error {
+  color: #ff9a8a;
+}
+
+@media (max-width: 30rem) {
+  section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>ryg</title>
+    <link rel="icon" href="data:," />
+    <link data-trunk rel="rust" />
+    <link data-trunk rel="css" href="style.css" />
+    <script>
+      // An error that gets here has stopped the program, which cannot show it by itself anymore.
+      const crashed = ({ message, reason }) => {
+        document.querySelector("canvas")?.remove();
+        document.getElementById("setup").hidden = false;
+        document.getElementById("controls").disabled = true;
+        document.getElementById("status").textContent = "";
+        document.getElementById("error").textContent =
+          `The game has stopped working. It needs a browser with WebGL 2. Reload the page to start over. (${message ?? reason})`;
+      };
+      addEventListener("error", crashed);
+      addEventListener("unhandledrejection", crashed);
+    </script>
+  </head>
+  <body>
+    <main id="setup">
+      <h1>ryg</h1>
+      <p>A falling-note keyboard game for charts on your own disk. The files stay on this computer.</p>
+      <form id="form" autocomplete="off">
+        <fieldset id="controls" disabled>
+          <section>
+            <h2>Song</h2>
+            <p class="hint">
+              Pick the folder of a song, or its chart together with every file it needs: the samples of a .bms, the .ojm of an .ojn, the patches and
+              USB_16128_10.dat of a .pak.
+            </p>
+            <label for="folder">Folder</label>
+            <input id="folder" type="file" webkitdirectory />
+            <label for="files">or files</label>
+            <input id="files" type="file" multiple />
+            <label for="chart-file">Chart file</label>
+            <select id="chart-file" required></select>
+            <label for="chart">Chart</label>
+            <select id="chart" required></select>
+          </section>
+          <section>
+            <h2>Options</h2>
+            <label for="soundfont">SoundFont (.sf2), for .vos</label>
+            <input id="soundfont" type="file" accept=".sf2" />
+            <label for="speed">Scroll speed</label>
+            <input id="speed" type="number" value="1" min="0.1" step="0.1" required />
+            <label for="volume">Volume</label>
+            <input id="volume" type="range" value="1" min="0" max="1" step="0.05" />
+            <label for="autoplay">Autoplay</label>
+            <input id="autoplay" type="checkbox" />
+          </section>
+          <button id="play">Play</button>
+        </fieldset>
+      </form>
+      <p id="status" role="status">Loading the game…</p>
+      <p id="error" role="alert"></p>
+    </main>
+  </body>
+</html>
