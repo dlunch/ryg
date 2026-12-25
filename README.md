@@ -2,6 +2,14 @@
 
 A falling-note rhythm game for the keyboard. It plays existing charts, as a desktop program or in a web browser.
 
+**[Play it in the browser](https://ryg.dlun.ch)** with charts from your own disk.
+
+![A song with its background animation beside the lanes](docs/playing.png)
+
+| Song list | Pause | Web browser |
+| --- | --- | --- |
+| ![Song list ordered by difficulty](docs/song-list.png) | ![Menu of a paused song](docs/pause.png) | ![Song list on the web page](docs/web-page.png) |
+
 ## Charts
 
 | Format | Chart file | Files needed next to it |
@@ -39,7 +47,8 @@ difficulty in brackets at its end.
 
 ## Web browser
 
-The web client is a static page. It needs [trunk](https://trunkrs.dev) and the `wasm32-unknown-unknown` target to build, and WebGL 2 to run.
+The web client is a static page and needs WebGL 2. The newest version is at <https://ryg.dlun.ch>. To build it, [trunk](https://trunkrs.dev) and the
+`wasm32-unknown-unknown` target are needed.
 
 ```sh
 cd crates/web
