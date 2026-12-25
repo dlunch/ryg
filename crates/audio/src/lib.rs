@@ -56,7 +56,7 @@ pub enum Error {
 /// State as of the latest device callback.
 #[derive(Clone, Copy)]
 struct Progress {
-    /// Which run through the chart this is about, counted by restarts.
+    /// Which run this is about. One ends when the song is started over or resumed.
     run: u32,
     clock: Clock,
     /// Whether nothing is left to play after the buffer it rendered.
@@ -66,9 +66,15 @@ struct Progress {
 enum Request {
     Perform(Action),
     SetVolume(f32),
-    /// To play `bgm`, pairs of a frame and what happens there, from the start.
+    /// To play `bgm`, pairs of a frame and what happens there, beginning at `frame`.
     Restart {
-        bgm: Vec<(u64, Action)>,
+        frame: i64,
+        bgm: Vec<(i64, Action)>,
+    },
+    Pause,
+    /// To go on at `frame`.
+    Resume {
+        frame: i64,
     },
 }
 
@@ -76,8 +82,10 @@ enum Request {
 pub struct Audio {
     stream: Stream,
     sample_rate: SampleRate,
-    /// Of the current run.
-    lead_in: Duration,
+    /// The position at which the current run begins.
+    start: f64,
+    /// The position to stay at until the song goes on.
+    paused_at: Option<f64>,
     requests: Sender<Request>,
     run: u32,
     /// `None` until the output has started. About an earlier run until the output has got to a restart.
@@ -86,8 +94,8 @@ pub struct Audio {
 
 impl Audio {
     /// Prepares the output, silent until `start`. `soundfont` is the contents of an .sf2 file to use instead of the built-in one,
-    /// `lead_in` the time between the start of the output and the start of the chart.
-    pub fn new(chart: &Chart, soundfont: Option<&[u8]>, volume: f32, lead_in: Duration) -> Result<Self, Error> {
+    /// `start` the position to begin at, negative for silence before the start of the chart.
+    pub fn new(chart: &Chart, soundfont: Option<&[u8]>, volume: f32, start: f64) -> Result<Self, Error> {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or(Error::NoDevice)?;
         let supported = device.default_output_config()?;
@@ -107,8 +115,8 @@ impl Audio {
         };
 
         let synthesizer = synthesizer(soundfont.unwrap_or(SOUNDFONT), sample_rate)?;
-        let mut mixer = Mixer::new(decode_samples(chart, sample_rate), synthesizer, volume);
-        for (frame, action) in bgm(chart, lead_in, sample_rate) {
+        let mut mixer = Mixer::new(decode_samples(chart, sample_rate), synthesizer, volume, frames(start, sample_rate));
+        for (frame, action) in bgm(chart, sample_rate) {
             mixer.schedule(frame, action);
         }
 
@@ -124,11 +132,17 @@ impl Audio {
                     match request {
                         Request::Perform(action) => mixer.perform(action),
                         Request::SetVolume(volume) => mixer.set_volume(volume),
-                        Request::Restart { bgm } => {
-                            mixer.reset();
+                        Request::Restart { frame, bgm } => {
+                            mixer.reset(frame);
                             for (frame, action) in bgm {
                                 mixer.schedule(frame, action);
                             }
+                            run += 1;
+                            clock = None;
+                        }
+                        Request::Pause => mixer.pause(),
+                        Request::Resume { frame } => {
+                            mixer.resume(frame);
                             run += 1;
                             clock = None;
                         }
@@ -157,7 +171,8 @@ impl Audio {
         Ok(Self {
             stream,
             sample_rate,
-            lead_in,
+            start,
+            paused_at: None,
             requests,
             run: 0,
             progress,
@@ -172,19 +187,39 @@ impl Audio {
         self.request(Request::SetVolume(volume));
     }
 
-    /// Starts `chart`, which has to be the one given to `new`, over after `lead_in`.
-    pub fn restart(&mut self, chart: &Chart, lead_in: Duration) {
-        self.run += 1;
-        self.lead_in = lead_in;
+    /// Starts `chart`, which has to be the one given to `new`, over at the position `start`.
+    pub fn restart(&mut self, chart: &Chart, start: f64) {
+        self.begin(start);
         self.request(Request::Restart {
-            bgm: bgm(chart, lead_in, self.sample_rate),
+            frame: frames(start, self.sample_rate),
+            bgm: bgm(chart, self.sample_rate),
         });
     }
 
-    /// The position in seconds from the start of the chart that is heard at `at`, negative during the lead-in. As it is what is
+    /// Stands still from `at` on. The sound ends as soon as possible.
+    pub fn pause(&mut self, at: Instant) {
+        self.paused_at = Some(self.time_at(at));
+        self.request(Request::Pause);
+    }
+
+    /// Goes on from the position `start`, which is before the pause, in silence up to where the sound ended.
+    pub fn resume(&mut self, start: f64) {
+        self.begin(start);
+        self.request(Request::Resume {
+            frame: frames(start, self.sample_rate),
+        });
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    /// The position in seconds from the start of the chart that is heard at `at`, negative before it. As it is what is
     /// heard, it already includes the output latency.
     pub fn time_at(&self, at: Instant) -> f64 {
-        self.progress().map_or(0.0, |progress| progress.clock.position_at(at)) - self.lead_in.as_secs_f64()
+        self.paused_at
+            .or_else(|| Some(self.progress()?.clock.position_at(at)))
+            .unwrap_or(self.start)
     }
 
     /// Whether the bgm is over and every voice has ended.
@@ -206,6 +241,12 @@ impl Audio {
             Some(Sound::MidiNote { channel, key, .. }) => self.request(Request::Perform(Action::CutNote { channel, key })),
             None => {}
         }
+    }
+
+    fn begin(&mut self, start: f64) {
+        self.run += 1;
+        self.start = start;
+        self.paused_at = None;
     }
 
     /// `None` until the output has got to the current run.
@@ -270,8 +311,8 @@ fn decode_samples(chart: &Chart, sample_rate: SampleRate) -> HashMap<SampleId, B
         .collect()
 }
 
-/// The bgm of `chart` as pairs of a frame, counted from the start of the lead-in, and what happens there.
-fn bgm(chart: &Chart, lead_in: Duration, sample_rate: SampleRate) -> Vec<(u64, Action)> {
+/// The bgm of `chart` as pairs of a frame and what happens there.
+fn bgm(chart: &Chart, sample_rate: SampleRate) -> Vec<(i64, Action)> {
     chart
         .bgm
         .iter()
@@ -280,7 +321,7 @@ fn bgm(chart: &Chart, lead_in: Duration, sample_rate: SampleRate) -> Vec<(u64, A
                 BgmAction::Play(sound) => play_action(sound, &chart.timing, event.beat, sample_rate),
                 BgmAction::Midi { channel, message } => Action::Midi { channel, message },
             };
-            (frames(lead_in.as_secs_f64() + chart.timing.time_at(event.beat), sample_rate), action)
+            (frames(chart.timing.time_at(event.beat), sample_rate), action)
         })
         .collect()
 }
@@ -310,8 +351,8 @@ fn play_action(sound: Sound, timing: &Timing, beat: Beat, sample_rate: SampleRat
     }
 }
 
-fn frames(seconds: f64, sample_rate: SampleRate) -> u64 {
-    (seconds * f64::from(sample_rate)).round() as u64
+fn frames(seconds: f64, sample_rate: SampleRate) -> i64 {
+    (seconds * f64::from(sample_rate)).round() as i64
 }
 
 #[cfg(test)]

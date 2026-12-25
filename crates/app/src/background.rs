@@ -27,14 +27,22 @@ pub fn spawn(
 
     commands.spawn((
         DespawnOnExit(Screen::Playing),
-        animation::play(animation.clone(), source, snapshot.time, area, &mut images, &mut meshes, &mut materials),
+        animation::play(
+            animation.clone(),
+            source,
+            snapshot.background_time,
+            area,
+            &mut images,
+            &mut meshes,
+            &mut materials,
+        ),
         Transform::from_xyz(left / 2.0, 0.0, 0.0),
     ));
 }
 
 pub fn play(snapshot: Res<Snapshot>, playback: Option<Single<&mut Playback>>) {
     if let Some(mut playback) = playback {
-        playback.time = snapshot.time;
+        playback.time = snapshot.background_time;
         playback.is_cut_away = snapshot.combo_broken.is_some_and(|time| snapshot.time < time + CUTAWAY_DURATION);
     }
 }

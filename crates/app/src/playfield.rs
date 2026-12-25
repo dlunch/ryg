@@ -283,22 +283,14 @@ pub fn place_notes(
     }
 }
 
-pub fn place_bar_lines(
-    mut commands: Commands,
-    song: Res<Song>,
-    snapshot: Res<Snapshot>,
-    mut bar_lines: Query<(Entity, &BarLine, &mut Transform, &mut Visibility)>,
-) {
+pub fn place_bar_lines(song: Res<Song>, snapshot: Res<Snapshot>, mut bar_lines: Query<(&BarLine, &mut Transform, &mut Visibility)>) {
     let scroll = Scroll::new(&song, &snapshot);
-    for (entity, &BarLine(beat), mut transform, mut visibility) in &mut bar_lines {
+    for (&BarLine(beat), mut transform, mut visibility) in &mut bar_lines {
         let height = scroll.height(beat);
-        if height < LANES_BOTTOM {
-            commands.entity(entity).despawn();
-            continue;
-        }
         transform.translation.y = height;
-        // A higher speed moves some back up.
-        visibility.set_if_neq(if height < LANES_TOP { Visibility::Inherited } else { Visibility::Hidden });
+        // A higher speed moves some back up, and so does resuming the song.
+        let is_in_view = (LANES_BOTTOM..LANES_TOP).contains(&height);
+        visibility.set_if_neq(if is_in_view { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -315,7 +307,9 @@ pub fn show_score(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ScoreT
 pub fn show_combo(snapshot: Res<Snapshot>, text: Single<&mut Text2d, With<ComboText>>) {
     let mut text = text.into_inner().map_unchanged(|text| &mut text.0);
     let combo = snapshot.tally.combo();
-    text.set_if_neq(if combo > 0 { combo.to_string() } else { String::new() });
+    // A countdown is shown in the same place.
+    let is_shown = combo > 0 && snapshot.countdown.is_none();
+    text.set_if_neq(if is_shown { combo.to_string() } else { String::new() });
 }
 
 pub fn show_judgment(snapshot: Res<Snapshot>, text: Single<(&mut Text2d, &mut TextColor, &mut Transform), With<JudgmentText>>) {

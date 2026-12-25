@@ -64,7 +64,7 @@ the desktop program. Folders add up until it is cleared, and those with the same
 | 12 | `A` `Z` `S` `X` `D` `C` `,` `L` `.` `;` `/` `'` |
 | 16 | `A` `Z` `S` `X` `D` `C` `F` `V` `M` `K` `,` `L` `.` `;` `/` `'` |
 
-These are positions on a US keyboard, whatever layout is in use. `Esc` leaves the song.
+These are positions on a US keyboard, whatever layout is in use.
 
 | In the song list | |
 | --- | --- |
@@ -81,7 +81,11 @@ out. If a BMS chart has a picture for it, that takes its place for a moment when
 | --- | --- |
 | `Up` `Down` | Faster or slower scrolling, by 0.25 from 0.25 to 10 |
 | `Right` `Left` | Louder or quieter, by 5% |
-| `R` | Start the song over after a countdown, also from the result screen |
+| `R` | Start the song over after a countdown, also from the pause and the result screen |
+| `Esc` | Pause. `Up` `Down` `Enter` choose whether to resume, restart or quit, and `Esc` resumes. On the result screen, leave the song |
+
+A resumed song goes on where it was paused. The notes come down to there once more during a countdown, in which keys do not count. A long note that was
+held ends at the pause.
 
 ## Credits
 

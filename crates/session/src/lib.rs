@@ -5,7 +5,7 @@
 
 mod lane;
 
-use std::{iter::Peekable, ops::RangeInclusive, sync::Arc, time::Duration, vec};
+use std::{iter::Peekable, ops::RangeInclusive, sync::Arc, vec};
 
 use ryg_audio::Audio;
 use ryg_chart::{BgmAction, BgmEvent, Chart};
@@ -15,27 +15,46 @@ use web_time::Instant;
 pub use self::lane::Lane;
 use self::lane::LaneState;
 
-/// What comes before the chart, which may begin with a note.
+/// What comes before the song starts or goes on, which may be at a note.
 #[derive(Clone, Copy)]
 struct LeadIn {
     /// Seconds that are called out.
     countdown: u32,
-    /// Seconds from there to the start of the chart.
-    get_ready: u32,
+    /// Seconds from there to `end`.
+    get_ready: f64,
+    /// When the song starts or goes on, in seconds from the start of the chart.
+    end: f64,
 }
 
 impl LeadIn {
     /// Of a song that has been loaded, which the player has waited for.
-    const FIRST_RUN: Self = Self { countdown: 0, get_ready: 2 };
-    const RESTART: Self = Self { countdown: 3, get_ready: 1 };
+    const FIRST_RUN: Self = Self {
+        countdown: 0,
+        get_ready: 2.0,
+        end: 0.0,
+    };
+    const RESTART: Self = Self {
+        countdown: 3,
+        get_ready: 1.0,
+        end: 0.0,
+    };
 
-    fn duration(self) -> Duration {
-        Duration::from_secs((self.countdown + self.get_ready).into())
+    /// Of a song that goes on at `end`. The notes come down to there once more, and after the countdown those next to it can be hit.
+    fn resume(end: f64) -> Self {
+        Self {
+            countdown: 3,
+            get_ready: Judgment::Miss.window(),
+            end,
+        }
+    }
+
+    fn start(self) -> f64 {
+        self.end - f64::from(self.countdown) - self.get_ready
     }
 
     /// The number to call out at a time from the start of the chart.
     fn count(self, time: f64) -> Option<u32> {
-        let left = -time - f64::from(self.get_ready);
+        let left = self.end - time - self.get_ready;
         // The sound takes a moment to come out, in which the time is before the lead-in.
         let count = (left.ceil() as u32).min(self.countdown);
 
@@ -90,9 +109,12 @@ pub struct Judged {
 
 /// What there is to see of the song at one moment.
 pub struct Frame {
-    /// Seconds from the start of the chart, negative during the lead-in.
+    /// Seconds from the start of the chart, negative before it. Goes back when a song is resumed.
     pub time: f64,
-    /// The number to call out before the song starts over, down to 1.
+    /// The `time` of the background animation, which waits for the song to get to where it was paused.
+    pub background_time: f64,
+    pub is_paused: bool,
+    /// The number to call out before the song starts over or goes on, down to 1.
     pub countdown: Option<u32>,
     pub lanes: Vec<Lane>,
     /// By index into `Chart::notes`.
@@ -118,7 +140,7 @@ impl Session {
 
         Ok(Self {
             player: Player::new(&chart),
-            audio: Audio::new(&chart, soundfont, settings.volume, lead_in.duration())?,
+            audio: Audio::new(&chart, soundfont, settings.volume, lead_in.start())?,
             lead_in,
             autoplay: autoplay.then(|| autoplay_inputs(&chart)),
             lanes: vec![LaneState::default(); chart.lane_count.into()],
@@ -150,14 +172,41 @@ impl Session {
         self.judged = None;
         self.combo_broken = None;
         self.lead_in = LeadIn::RESTART;
-        self.audio.restart(&self.chart, self.lead_in.duration());
+        self.audio.restart(&self.chart, self.lead_in.start());
         self.restarts += 1;
     }
 
-    /// Judges the key of `lane`, which went down or up at `at`, and plays its sound. Does nothing while the game plays by
-    /// itself.
+    /// Stands still from `at` on, with every key let go of, until the song is resumed or started over.
+    pub fn pause(&mut self, at: Instant) {
+        self.advance(self.audio.time_at(at));
+        self.release_all(at);
+        self.audio.pause(at);
+    }
+
+    /// Lets a paused song go on after a countdown.
+    pub fn resume(&mut self, at: Instant) {
+        // A pause during a lead-in does not change where that leads.
+        self.lead_in = LeadIn::resume(self.lead_in.end.max(self.audio.time_at(at)));
+        self.audio.resume(self.lead_in.start());
+        // Their times are still to come once more.
+        self.lanes.fill(LaneState::default());
+        self.judged = None;
+        self.combo_broken = None;
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.audio.is_paused()
+    }
+
+    /// Whether every note has been judged and every sound has ended.
+    pub fn is_finished(&self) -> bool {
+        !self.is_paused() && self.player.is_finished() && self.audio.is_finished()
+    }
+
+    /// Judges the key of `lane`, which went down or up at `at`, and plays its sound. During a countdown it only lights the lane.
+    /// Does nothing during a pause or while the game plays by itself.
     pub fn input(&mut self, lane: u8, kind: InputKind, at: Instant) {
-        if self.is_autoplay() {
+        if self.is_autoplay() || self.is_paused() {
             return;
         }
 
@@ -187,14 +236,12 @@ impl Session {
     /// What there is to see at `at`. Whatever is shorter than a frame is part of the next one only.
     pub fn frame(&mut self, at: Instant) -> Frame {
         let time = self.audio.time_at(at);
-        while let Some(input) = self.autoplay.as_mut().and_then(|inputs| inputs.next_if(|input| input.time <= time)) {
-            self.play(input);
-        }
-        self.player.advance(time);
-        self.handle_events(time);
+        self.advance(time);
 
         Frame {
             time,
+            background_time: if self.lead_in.end > 0.0 { time.max(self.lead_in.end) } else { time },
+            is_paused: self.is_paused(),
             countdown: self.lead_in.count(time),
             lanes: self.lanes.iter_mut().map(LaneState::next_frame).collect(),
             note_states: self.player.note_states().to_vec(),
@@ -203,8 +250,17 @@ impl Session {
             tally: self.player.tally().clone(),
             settings: self.settings,
             restarts: self.restarts,
-            is_finished: self.player.is_finished() && self.audio.is_finished(),
+            is_finished: self.is_finished(),
         }
+    }
+
+    /// Lets everything happen up to `time`.
+    fn advance(&mut self, time: f64) {
+        while let Some(input) = self.autoplay.as_mut().and_then(|inputs| inputs.next_if(|input| input.time <= time)) {
+            self.play(input);
+        }
+        self.player.advance(time);
+        self.handle_events(time);
     }
 
     fn play(&mut self, input: LaneInput) {
@@ -212,6 +268,9 @@ impl Session {
         match input.kind {
             InputKind::Press => lane.press(),
             InputKind::Release => lane.release(),
+        }
+        if self.lead_in.count(input.time).is_some() {
+            return;
         }
 
         self.player.input(input);
@@ -270,7 +329,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_down_before_a_restart_only() {
+    fn counts_down_before_a_restart_but_not_before_the_first_run() {
         let times = [-4.1, -3.9, -2.5, -1.1, -0.9, 0.5];
 
         assert_eq!(
@@ -278,5 +337,14 @@ mod tests {
             [Some(3), Some(3), Some(2), Some(1), None, None]
         );
         assert_eq!(times.map(|time| LeadIn::FIRST_RUN.count(time)), [None; 6]);
+    }
+
+    #[test]
+    fn counts_down_to_where_a_song_goes_on() {
+        let lead_in = LeadIn::resume(60.0);
+
+        assert_eq!(lead_in.count(lead_in.start()), Some(3));
+        assert_eq!(lead_in.count(59.8), Some(1));
+        assert_eq!(lead_in.count(59.9), None);
     }
 }

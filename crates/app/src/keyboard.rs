@@ -42,7 +42,9 @@ fn listen(canvas: &HtmlCanvasElement, stage: &Stage) {
         if event.repeat() {
             return;
         }
-        key_bindings::handle_key(game, &event.code(), kind, at);
+        if key_bindings::handle_key(game, &event.code(), kind, at) {
+            *stage = Act::default();
+        }
     })
     .into_js_value();
 
@@ -58,10 +60,4 @@ fn time_of(event: &Event) -> Instant {
     let age = Duration::try_from_secs_f64((performance.now() - event.time_stamp()) / 1000.0).unwrap_or_default();
 
     Instant::now() - age
-}
-
-pub fn exit_on_escape(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {
-    if keys.just_pressed(KeyCode::Escape) {
-        exit.write(AppExit::Success);
-    }
 }

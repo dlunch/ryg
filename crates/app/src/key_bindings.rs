@@ -2,7 +2,7 @@ use ryg_player::InputKind;
 use ryg_session::Step;
 use web_time::Instant;
 
-use crate::{Game, songs::ListInput};
+use crate::{Game, pause_menu::Choice, songs::ListInput};
 
 /// What an event calls a physical key.
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,7 +45,11 @@ const FASTER: &Code = code!(ArrowUp);
 const SLOWER: &Code = code!(ArrowDown);
 const LOUDER: &Code = code!(ArrowRight);
 const QUIETER: &Code = code!(ArrowLeft);
+const PREVIOUS: &Code = code!(ArrowUp);
+const NEXT: &Code = code!(ArrowDown);
 const RESTART: &Code = code!(KeyR);
+const PAUSE: &Code = code!(Escape);
+const CHOOSE: [&Code; 2] = [code!(Enter), code!(NumpadEnter)];
 
 const A: Key = key!(KeyA, "A");
 const S: Key = key!(KeyS, "S");
@@ -105,17 +109,44 @@ pub fn for_list(code: &Code, is_repeat: bool) -> Option<ListInput> {
     (!is_repeat || !matches!(input, ListInput::Play)).then_some(input)
 }
 
-/// Passes a key that went down or up at `at` on to the session.
-pub fn handle_key(game: &mut Game, code: &Code, kind: InputKind, at: Instant) {
-    let Game { session, keys, .. } = game;
+/// Passes a key that went down or up at `at` on to the session. Tells whether the player leaves the song by it.
+pub fn handle_key(game: &mut Game, code: &Code, kind: InputKind, at: Instant) -> bool {
+    let Game { session, keys, choice } = game;
     if let Some(lane) = keys.iter().position(|key| key.code == code) {
         session.input(lane as u8, kind, at);
-        return;
+        return false;
     }
     if kind == InputKind::Release {
-        return;
+        return false;
+    }
+    if session.is_paused() {
+        let chosen = match code {
+            PREVIOUS => {
+                *choice = choice.previous();
+                return false;
+            }
+            NEXT => {
+                *choice = choice.next();
+                return false;
+            }
+            PAUSE => Choice::Resume,
+            RESTART => Choice::Restart,
+            _ if CHOOSE.contains(&code) => *choice,
+            _ => return false,
+        };
+        match chosen {
+            Choice::Resume => session.resume(at),
+            Choice::Restart => session.restart(),
+            Choice::Quit => return true,
+        }
+        return false;
     }
     match code {
+        PAUSE if session.is_finished() => return true,
+        PAUSE => {
+            session.pause(at);
+            *choice = Choice::Resume;
+        }
         FASTER => session.change_speed(Step::Up),
         SLOWER => session.change_speed(Step::Down),
         LOUDER => session.change_volume(Step::Up),
@@ -123,4 +154,6 @@ pub fn handle_key(game: &mut Game, code: &Code, kind: InputKind, at: Instant) {
         RESTART => session.restart(),
         _ => {}
     }
+
+    false
 }

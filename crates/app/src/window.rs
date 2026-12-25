@@ -197,38 +197,33 @@ impl ApplicationHandler<Wake> for EventHandler {
                 is_synthetic: false,
                 ..
             } => {
-                if code == KeyCode::Escape {
-                    if state == ElementState::Released || repeat {
-                        return;
-                    }
-                    // Ends the sound outside of the lock.
-                    let act = mem::take(&mut *self.stage.lock().expect("a panic ends the game"));
-                    if matches!(act, Act::Choosing) || !self.has_list {
-                        renderer.changes = None;
-                    }
-                    return;
-                }
                 let mut stage = self.stage.lock().expect("a panic ends the game");
-                let game = match &mut *stage {
-                    Act::Playing(game) => game,
-                    Act::Choosing => {
-                        if state == ElementState::Pressed
-                            && let Some(input) = key_bindings::for_list(&code, repeat)
-                        {
+                let is_left = match &mut *stage {
+                    Act::Playing(_) if repeat => false,
+                    Act::Playing(game) => {
+                        let kind = match state {
+                            ElementState::Pressed => InputKind::Press,
+                            ElementState::Released => InputKind::Release,
+                        };
+                        key_bindings::handle_key(game, &code, kind, now)
+                    }
+                    Act::Choosing if state == ElementState::Pressed && code != KeyCode::Escape => {
+                        if let Some(input) = key_bindings::for_list(&code, repeat) {
                             renderer.tell(WindowChange::ListInput(input));
                         }
-                        return;
+                        false
                     }
-                    Act::Loading(_) | Act::Failed(_) => return,
+                    Act::Choosing | Act::Loading(_) | Act::Failed(_) => code == KeyCode::Escape && state == ElementState::Pressed && !repeat,
                 };
-                if repeat {
+                if !is_left {
                     return;
                 }
-                let kind = match state {
-                    ElementState::Pressed => InputKind::Press,
-                    ElementState::Released => InputKind::Release,
-                };
-                key_bindings::handle_key(game, &code, kind, now);
+                let act = mem::take(&mut *stage);
+                // The sound ends outside of the lock.
+                drop(stage);
+                if matches!(act, Act::Choosing) || !self.has_list {
+                    renderer.changes = None;
+                }
             }
             // The window is not told about keys released while it has no focus.
             WindowEvent::Focused(false) => {

@@ -19,7 +19,7 @@ impl Judgment {
     pub const ALL: [Judgment; 5] = [Judgment::Perfect, Judgment::Great, Judgment::Good, Judgment::Bad, Judgment::Miss];
 
     /// Largest distance in seconds between an input and its note that still earns this judgment.
-    const fn window(self) -> f64 {
+    pub const fn window(self) -> f64 {
         match self {
             Judgment::Perfect => 0.020,
             Judgment::Great => 0.045,

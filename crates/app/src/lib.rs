@@ -11,6 +11,7 @@ mod lane_effects;
 mod loading;
 #[cfg(target_os = "macos")]
 mod main_thread;
+mod pause_menu;
 mod playfield;
 mod result_screen;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,10 +37,10 @@ use ryg_session::{Frame, Session};
 pub use ryg_session::{SPEEDS, Settings};
 use web_time::Instant;
 
-use crate::key_bindings::Key;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::loading::{Loading, LoadingSong};
 pub use crate::songs::ListedChart;
+use crate::{key_bindings::Key, pause_menu::Choice};
 #[cfg(target_arch = "wasm32")]
 pub use crate::{
     key_bindings::for_list,
@@ -107,7 +108,12 @@ struct Song {
 
 /// The song as of the current frame. The session itself is out of reach for everything that draws.
 #[derive(Resource, Deref)]
-pub struct Snapshot(Frame);
+pub struct Snapshot {
+    #[deref]
+    frame: Frame,
+    /// Of the menu of a paused song.
+    choice: Choice,
+}
 
 /// Sends the log of this process to the terminal or the browser console. To be called once, however many games are played.
 pub fn init_logging() {
@@ -118,6 +124,8 @@ pub fn init_logging() {
 pub struct Game {
     session: Session,
     keys: &'static [Key],
+    /// Where the menu of a paused song stands.
+    choice: Choice,
 }
 
 /// What the player does.
@@ -142,7 +150,11 @@ impl Game {
         let keys = key_bindings::for_lane_count(chart.lane_count).ok_or(Error::UnsupportedLaneCount(chart.lane_count))?;
         let session = Session::new(chart, options.soundfont.as_deref(), options.settings, options.autoplay)?;
 
-        Ok(Self { session, keys })
+        Ok(Self {
+            session,
+            keys,
+            choice: Choice::Resume,
+        })
     }
 }
 
@@ -153,7 +165,10 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
         .insert_resource(ClearColor(BACKGROUND))
         .init_state::<Screen>()
         .add_systems(Startup, spawn_camera)
-        .add_systems(OnEnter(Screen::Playing), (playfield::spawn, lane_effects::spawn, background::spawn))
+        .add_systems(
+            OnEnter(Screen::Playing),
+            (playfield::spawn, lane_effects::spawn, background::spawn, pause_menu::spawn),
+        )
         .add_systems(OnEnter(Screen::Result), result_screen::spawn)
         .add_systems(PreUpdate, follow_stage(stage))
         .add_systems(
@@ -171,6 +186,7 @@ fn draw(stage: Stage, plugins: PluginGroupBuilder) -> App {
                 playfield::show_judgment,
                 playfield::show_offset,
                 playfield::show_settings,
+                pause_menu::show,
                 finish,
             )
                 .chain()
@@ -205,8 +221,8 @@ pub fn app(game: Game) -> App {
     });
     let mut app = draw(stage.clone(), plugins);
     app.add_observer(listen)
-        .add_systems(Startup, start(stage))
-        .add_systems(Update, keyboard::exit_on_escape);
+        .add_systems(Startup, start(stage.clone()))
+        .add_systems(Update, exit_after_song(stage));
 
     app
 }
@@ -232,6 +248,16 @@ fn start(stage: Stage) -> impl Fn() -> Result {
             game.session.start()?;
         }
         Ok(())
+    }
+}
+
+/// Leaves the canvas when the player has left the song.
+#[cfg(target_arch = "wasm32")]
+fn exit_after_song(stage: Stage) -> impl Fn(MessageWriter<AppExit>) {
+    move |mut exit| {
+        if !matches!(*stage.lock().expect("a panic ends the game"), Act::Playing(_)) {
+            exit.write(AppExit::Success);
+        }
     }
 }
 
@@ -264,14 +290,17 @@ fn follow_stage(stage: Stage) -> impl System<In = (), Out = ()> {
                     return;
                 }
             };
-            let frame = game.session.frame(Instant::now());
+            let taken = Snapshot {
+                frame: game.session.frame(Instant::now()),
+                choice: game.choice,
+            };
             match snapshot {
                 Some(mut snapshot) if matches!(**screen, Screen::Playing | Screen::Result) => {
-                    if frame.restarts != snapshot.restarts {
+                    if taken.restarts != snapshot.restarts {
                         // Enters the screen again, which clears it of what was there before.
                         next_screen.set(Screen::Playing);
                     }
-                    snapshot.0 = frame;
+                    *snapshot = taken;
                 }
                 _ => {
                     commands.insert_resource(Song {
@@ -279,7 +308,7 @@ fn follow_stage(stage: Stage) -> impl System<In = (), Out = ()> {
                         keys: game.keys,
                         is_autoplay: game.session.is_autoplay(),
                     });
-                    commands.insert_resource(Snapshot(frame));
+                    commands.insert_resource(taken);
                     next_screen.set(Screen::Playing);
                 }
             }
