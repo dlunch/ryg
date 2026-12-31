@@ -2,6 +2,8 @@
 
 mod animation;
 mod background;
+#[cfg(target_os = "macos")]
+mod busy_gpu;
 mod image_source;
 mod key_bindings;
 #[cfg(target_arch = "wasm32")]

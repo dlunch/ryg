@@ -305,6 +305,8 @@ impl EventHandler {
                     .add(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
                 let mut app = crate::draw(stage, plugins);
                 loading::add_to(&mut app);
+                #[cfg(target_os = "macos")]
+                crate::busy_gpu::add_to(&mut app);
                 add_choice(&mut app);
                 app.insert_resource(WindowChanges(SyncCell::new(changes)))
                     .add_message::<ListEvent>()
